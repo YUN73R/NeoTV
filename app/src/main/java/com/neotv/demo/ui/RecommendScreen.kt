@@ -1,0 +1,701 @@
+package com.neotv.demo.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.neotv.demo.data.MediaRepository
+import com.neotv.demo.data.RecommendPager
+import com.neotv.demo.model.MediaItem
+import com.neotv.demo.model.RecommendCategory
+import com.neotv.demo.model.RecommendMeta
+import com.neotv.demo.model.RecommendSort
+import com.neotv.demo.theme.Accent
+import com.neotv.demo.theme.Gold
+import com.neotv.demo.theme.Background
+import com.neotv.demo.theme.BackgroundTop
+import com.neotv.demo.theme.NovaDimens
+import com.neotv.demo.theme.OnSurface
+import com.neotv.demo.theme.Surface
+import com.neotv.demo.theme.SurfaceLight
+import com.neotv.demo.theme.TextSecondary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * 推荐页状态：提到 NeoTVApp 顶层持有，进入详情再返回时保留筛选条件、
+ * 已加载列表与滚动位置。
+ */
+class RecommendScreenState {
+    var meta by mutableStateOf(RecommendMeta.fallback())
+    internal var metaLoaded by mutableStateOf(false)
+    var categoryId by mutableStateOf(RecommendCategory.MOVIE.id)
+    var type by mutableStateOf("全部")
+    var area by mutableStateOf("全部")
+    var year by mutableStateOf("全部")
+    var sort by mutableStateOf("T")
+    var items by mutableStateOf<List<MediaItem>>(emptyList())
+    var loading by mutableStateOf(false)
+    var loadingMore by mutableStateOf(false)
+    var hasMore by mutableStateOf(true)
+    var loadMoreError by mutableStateOf(false)
+    var error by mutableStateOf(false)
+    // 当前筛选条件对应的多子查询分页器（突破豆瓣单条件 500 条上限）
+    internal var pager: RecommendPager? = null
+    var reloadTick by mutableIntStateOf(0)
+}
+
+/**
+ * 发现推荐（对应旧项目 RecommendPage / 更多推荐）：
+ * 一级分类 + 类型 / 地区 / 年代 / 排序 多维筛选，五列海报网格；
+ * 支持返回键先回顶部、筛选切换取消旧请求、滚到底部自动加载更多。
+ */
+@Composable
+fun RecommendScreen(
+    repository: MediaRepository,
+    state: RecommendScreenState,
+    gridState: LazyGridState,
+    onItemClick: (MediaItem) -> Unit,
+    onBack: () -> Unit,
+    focusTargetId: String? = null,
+    onFocusChanged: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    val initialTarget = remember { focusTargetId }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val topThresholdPx = with(density) { 80.dp.toPx() }
+    val categoryRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    // 纵向跟随居中：单独按动带缓动，按住连发瞬时紧跟焦点，不卡顿也不掉出视口
+    val focusCentering = rememberFocusCentering()
+
+    // 初始/恢复目标焦点只请求一次：懒加载项滚出视口再回到组合时，不能再次抢焦点
+    var initialFocusArmed by remember { mutableStateOf(true) }
+    // 已纵向居中的行（卡片 index / 5）：同一行内左右切换不再滚动，换行才平滑居中
+    var anchoredRow by remember { mutableIntStateOf(-1) }
+    // 行首/行尾左右循环时要接管焦点的目标卡片 key
+    var pendingFocusKey by remember { mutableStateOf<String?>(null) }
+    // 回到顶部滚动去重：连续按上键时取消上一次，避免多个动画叠加
+    var scrollTopJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    // 网格是否已精确停在顶部（标题 + 筛选面板完整可见）
+    fun gridAtExactTop(): Boolean =
+        gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset == 0
+
+    fun scrollGridToTop() {
+        if (gridAtExactTop()) return
+        scrollTopJob?.cancel()
+        scrollTopJob = scope.launch { gridState.animateScrollToItem(0) }
+    }
+
+    fun isFilterKey(key: String): Boolean =
+        key.startsWith("rec_cat_") || key.startsWith("rec_type_") ||
+            key.startsWith("rec_area_") || key.startsWith("rec_year_") ||
+            key.startsWith("rec_sort_")
+
+    val reportFocus: (String) -> Unit = { key ->
+        initialFocusArmed = false
+        onFocusChanged(key)
+        if (key.startsWith("rec_card_")) {
+            if (pendingFocusKey == key) pendingFocusKey = null
+            val cardIndex = state.items.indexOfFirst { "rec_card_${it.id}" == key }
+            if (cardIndex >= 0) {
+                val row = cardIndex / 5
+                if (row != anchoredRow) {
+                    anchoredRow = row
+                    // 网格第 0 项是标题、第 1 项是筛选面板，卡片从第 2 项开始
+                    focusCentering.centerGrid(gridState, 2 + cardIndex, key)
+                }
+            }
+        } else {
+            // 焦点离开卡片网格（筛选面板等）后，下次回到网格重新对齐当前行
+            anchoredRow = -1
+            focusCentering.cancel()
+            // 筛选面板是网格里的单个大项，向上移动焦点时即使项被滚出屏幕上半部也仍在组合内，
+            // 系统不会自动滚动；这里主动平滑回顶，保证聚焦的筛选胶囊可见且页面回到顶部
+            if (isFilterKey(key)) scrollGridToTop()
+        }
+    }
+
+    // 跨行循环：目标卡可能还没组合（在可视区外），先滚过去再让目标卡接管焦点
+    fun requestCardFocus(index: Int) {
+        val item = state.items.getOrNull(index) ?: return
+        val key = "rec_card_${item.id}"
+        scope.launch {
+            val visible = gridState.layoutInfo.visibleItemsInfo.any { it.key == key }
+            if (!visible) {
+                // 网格第 0 项是标题、第 1 项是筛选面板，卡片从第 2 项开始
+                gridState.animateScrollToItem(2 + index)
+            }
+            pendingFocusKey = key
+        }
+    }
+
+    // 返回键：页面不在顶部时先平滑回顶并把焦点交回当前分类，已在顶部才返回首页（与旧页面一致）
+    BackHandler {
+        val info = gridState.layoutInfo
+        val atTop = gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= topThresholdPx
+        if (!atTop) {
+            scope.launch {
+                gridState.animateScrollToItem(0)
+                delay(80)
+                runCatching { categoryRequesters[state.categoryId]?.requestFocus() }
+            }
+        } else {
+            onBack()
+        }
+    }
+
+    // 筛选元数据只拉一次，失败时保留内置兜底选项
+    LaunchedEffect(Unit) {
+        if (!state.metaLoaded) {
+            state.meta = repository.getRecommendMeta()
+            state.metaLoaded = true
+        }
+    }
+
+    // 任意筛选条件变化：清空列表并拉第一页（旧请求随 key 变化自动取消）
+    LaunchedEffect(state.categoryId, state.type, state.area, state.year, state.sort, state.reloadTick) {
+        // 换了筛选条件：列表重建，之前记录的行锚点与待接管焦点失效
+        anchoredRow = -1
+        focusCentering.cancel()
+        pendingFocusKey = null
+        state.loading = true
+        state.loadingMore = false
+        state.loadMoreError = false
+        state.error = false
+        state.items = emptyList()
+        state.hasMore = true
+        val pager = RecommendPager(
+            categoryId = state.categoryId,
+            type = state.type,
+            area = state.area,
+            year = state.year,
+            sortName = state.sort,
+            sorts = state.meta.filtersOf(state.categoryId).sorts.map { it.name },
+            years = state.meta.years,
+            load = { c, t, a, y, s, st, cnt ->
+                repository.getRecommendPage(c, t, a, y, s, st, cnt)
+            },
+        )
+        state.pager = pager
+        val result = runCatching { pager.loadPage() }
+        result.onSuccess { page ->
+            state.items = page.items
+            state.hasMore = page.hasMore && page.items.isNotEmpty()
+        }.onFailure {
+            state.error = true
+            state.hasMore = false
+        }
+        state.loading = false
+    }
+
+    fun loadMore() {
+        if (state.loading || state.loadingMore || state.loadMoreError || !state.hasMore) return
+        val categoryId = state.categoryId
+        val type = state.type
+        val area = state.area
+        val year = state.year
+        val sort = state.sort
+        val pager = state.pager ?: return
+        state.loadingMore = true
+        scope.launch {
+            val result = runCatching { pager.loadPage() }
+            val sameQuery = state.categoryId == categoryId && state.type == type &&
+                state.area == area && state.year == year && state.sort == sort &&
+                state.pager === pager
+            if (sameQuery) {
+                result.onSuccess { page ->
+                    val seen = state.items.map { it.id }.toHashSet()
+                    val fresh = page.items.filter { seen.add(it.id) }
+                    state.items = state.items + fresh
+                    state.hasMore = page.hasMore
+                    state.loadMoreError = false
+                }.onFailure {
+                    state.loadMoreError = true
+                }
+                state.loadingMore = false
+            }
+        }
+    }
+
+    // 滚到接近底部（最后 6 个条目以内）自动加载下一页
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            !state.loading && !state.loadingMore && !state.loadMoreError &&
+                state.hasMore && state.items.isNotEmpty() &&
+                info.totalItemsCount > 0 && lastVisible >= info.totalItemsCount - 7
+        }
+    }
+    LaunchedEffect(shouldLoadMore) {
+        if (shouldLoadMore) loadMore()
+    }
+
+    val skeletonPulse by rememberInfiniteTransition(label = "recSkeleton").animateFloat(
+        initialValue = 0.34f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(820), repeatMode = RepeatMode.Reverse,
+        ),
+        label = "recSkeletonAlpha",
+    )
+
+    val filters = state.meta.filtersOf(state.categoryId)
+    val types = filters.types.ifEmpty { listOf("全部") }
+    val areas = filters.areas.ifEmpty { listOf("全部") }
+    val years = state.meta.years.ifEmpty { listOf("全部") }
+    val sorts = filters.sorts.ifEmpty { listOf(RecommendSort("T", "综合排序")) }
+
+    Box(
+        modifier = modifier.fillMaxSize().background(
+            Brush.verticalGradient(listOf(BackgroundTop, Background, Background))
+        ),
+    ) {
+        // 禁用系统默认 bringIntoView（焦点即贴边/瞬时跳变），纵向居中由 reportFocus 里
+        // gridState.animateCenterItem 平滑驱动；筛选行的横向 LazyRow 内部自行恢复安全区滚动
+        ManualBringIntoView {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(5),
+                state = gridState,
+                modifier = Modifier.fillMaxSize().verticalFocusFallback(gridState),
+                contentPadding = PaddingValues(
+                    start = NovaDimens.Gutter, end = NovaDimens.Gutter, top = 10.dp, bottom = 26.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "__rec_header__", span = { GridItemSpan(maxLineSpan) }) {
+                    RecommendHeader()
+                }
+
+                item(key = "__rec_filters__", span = { GridItemSpan(maxLineSpan) }) {
+                    RecommendFilterPanel(
+                        state = state,
+                        initialTarget = initialTarget,
+                        initialFocusArmed = initialFocusArmed,
+                        types = types,
+                        areas = areas,
+                        years = years,
+                        sorts = sorts,
+                        categoryRequesters = categoryRequesters,
+                        onFocusChanged = reportFocus,
+                        onTopUp = { scrollGridToTop() },
+                        onCategorySelect = { id ->
+                            if (state.categoryId != id) {
+                                state.categoryId = id
+                                state.type = "全部"
+                                state.area = "全部"
+                                state.year = "全部"
+                                state.sort = "T"
+                            }
+                        },
+                        onTypeSelect = { if (state.type != it) state.type = it },
+                        onAreaSelect = { if (state.area != it) state.area = it },
+                        onYearSelect = { if (state.year != it) state.year = it },
+                        onSortSelect = { if (state.sort != it) state.sort = it },
+                    )
+                }
+
+                when {
+                    state.loading -> {
+                        items(count = 15, key = { "rec_sk_$it" }) {
+                            Box(
+                                Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                    .clip(NovaDimens.ShapePoster)
+                                    .background(Surface.copy(alpha = skeletonPulse))
+                            )
+                        }
+                    }
+
+                    state.error -> {
+                        item(key = "__rec_error__", span = { GridItemSpan(maxLineSpan) }) {
+                            RecommendMessageState(
+                                title = "推荐内容加载失败",
+                                subtitle = "检查网络后按返回键回到顶部，重新选择筛选条件再试一次",
+                            )
+                        }
+                    }
+
+                    state.items.isEmpty() -> {
+                        item(key = "__rec_empty__", span = { GridItemSpan(maxLineSpan) }) {
+                            RecommendMessageState(
+                                title = "没有符合条件的内容",
+                                subtitle = "试试切换类型、地区或年代，发现更多好片",
+                            )
+                        }
+                    }
+
+                    else -> {
+                        val lastIndex = state.items.lastIndex
+                        itemsIndexed(
+                            items = state.items,
+                            key = { _, item -> "rec_card_${item.id}" },
+                        ) { index, item ->
+                            val key = "rec_card_${item.id}"
+                            val col = index % 5
+                            // 行首左键 → 上一行末位；行尾右键 → 下一行首位（与首页内容行循环规则一致）
+                            val prevIndex = if (col == 0 && index > 0) index - 1 else null
+                            val nextIndex = if ((col == 4 || index == lastIndex) && index < lastIndex) index + 1 else null
+                            PosterCard(
+                                item = item,
+                                isFocusTarget = (initialFocusArmed && key == initialTarget) ||
+                                    key == pendingFocusKey,
+                                isFirst = col == 0 && prevIndex == null,
+                                isLast = (col == 4 || index == lastIndex) && nextIndex == null,
+                                onFocused = { reportFocus(key) },
+                                onClick = { onItemClick(item) },
+                                onLeftKey = prevIndex?.let { target -> { requestCardFocus(target) } },
+                                onRightKey = nextIndex?.let { target -> { requestCardFocus(target) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+
+                        item(key = "__rec_footer__", span = { GridItemSpan(maxLineSpan) }) {
+                            RecommendFooter(
+                                loadingMore = state.loadingMore,
+                                hasMore = state.hasMore,
+                                loadMoreError = state.loadMoreError,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecommendHeader() {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.width(4.dp).height(22.dp)
+                .clip(RoundedCornerShape(2.dp)).background(Accent)
+        )
+        Spacer(Modifier.width(9.dp))
+        Text("发现推荐", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "豆瓣片库 · 按类型 / 地区 / 年代筛选好片",
+            color = TextSecondary, fontSize = 11.5.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun RecommendFilterPanel(
+    state: RecommendScreenState,
+    initialTarget: String?,
+    initialFocusArmed: Boolean,
+    types: List<String>,
+    areas: List<String>,
+    years: List<String>,
+    sorts: List<RecommendSort>,
+    categoryRequesters: MutableMap<String, FocusRequester>,
+    onFocusChanged: (String) -> Unit,
+    onTopUp: () -> Unit,
+    onCategorySelect: (String) -> Unit,
+    onTypeSelect: (String) -> Unit,
+    onAreaSelect: (String) -> Unit,
+    onYearSelect: (String) -> Unit,
+    onSortSelect: (String) -> Unit,
+) {
+    val idleBorder = remember {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.16f),
+                Accent.copy(alpha = 0.16f),
+                Color.White.copy(alpha = 0.07f),
+            )
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        // 一级分类：电影 / 电视剧 / 综艺
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RecommendCategory.entries.forEachIndexed { index, category ->
+                val selected = state.categoryId == category.id
+                val requester = categoryRequesters.getOrPut(category.id) { FocusRequester() }
+                val focusKey = "rec_cat_${category.id}"
+                FocusableItem(
+                    isFocusTarget = initialFocusArmed &&
+                        (initialTarget == focusKey || (initialTarget == null && index == 0)),
+                    leftBoundary = index == 0,
+                    rightBoundary = false,
+                    upBoundary = true,
+                    downBoundary = false,
+                    // 已是最顶行但页面未滚到顶时，再按上键把整页平滑滚回顶部
+                    onUpKey = onTopUp,
+                    onFocused = { onFocusChanged(focusKey) },
+                    onClick = { onCategorySelect(category.id) },
+                    requester = requester,
+                    shape = NovaDimens.ShapeControl,
+                    backgroundColor = if (selected) Accent else Surface.copy(alpha = 0.9f),
+                    focusedBackgroundColor = if (selected) Accent else SurfaceLight,
+                    focusColor = Color.White,
+                    restingBorder = if (selected) null else idleBorder,
+                    modifier = Modifier.height(32.dp),
+                ) { active ->
+                    Box(
+                        Modifier.fillMaxHeight().padding(horizontal = 17.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = category.label,
+                            color = if (selected || active) Color.White else OnSurface.copy(alpha = 0.82f),
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "返回键回到顶部",
+                color = TextSecondary.copy(alpha = 0.65f), fontSize = 10.5.sp,
+                maxLines = 1, softWrap = false,
+            )
+        }
+
+        RecommendFilterRow(
+            label = "类型",
+            options = types.map { it to it },
+            selectedValue = state.type,
+            keyPrefix = "rec_type",
+            initialTarget = initialTarget,
+            initialFocusArmed = initialFocusArmed,
+            idleBorder = idleBorder,
+            onFocusChanged = onFocusChanged,
+            onSelect = onTypeSelect,
+        )
+        RecommendFilterRow(
+            label = "地区",
+            options = areas.map { it to it },
+            selectedValue = state.area,
+            keyPrefix = "rec_area",
+            initialTarget = initialTarget,
+            initialFocusArmed = initialFocusArmed,
+            idleBorder = idleBorder,
+            onFocusChanged = onFocusChanged,
+            onSelect = onAreaSelect,
+        )
+        RecommendFilterRow(
+            label = "年代",
+            options = years.map { it to it },
+            selectedValue = state.year,
+            keyPrefix = "rec_year",
+            initialTarget = initialTarget,
+            initialFocusArmed = initialFocusArmed,
+            idleBorder = idleBorder,
+            onFocusChanged = onFocusChanged,
+            onSelect = onYearSelect,
+        )
+        RecommendFilterRow(
+            label = "排序",
+            options = sorts.map { it.name to it.text },
+            selectedValue = state.sort,
+            keyPrefix = "rec_sort",
+            initialTarget = initialTarget,
+            initialFocusArmed = initialFocusArmed,
+            idleBorder = idleBorder,
+            onFocusChanged = onFocusChanged,
+            onSelect = onSortSelect,
+        )
+    }
+}
+
+@Composable
+private fun RecommendFilterRow(
+    label: String,
+    options: List<Pair<String, String>>,
+    selectedValue: String,
+    keyPrefix: String,
+    initialTarget: String?,
+    initialFocusArmed: Boolean,
+    idleBorder: Brush,
+    onFocusChanged: (String) -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val active = selectedValue != "全部" && selectedValue != "T"
+    Row(
+        Modifier.fillMaxWidth().height(30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            color = if (active) Gold else TextSecondary.copy(alpha = 0.8f),
+            fontSize = 11.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.width(32.dp),
+        )
+        Box(Modifier.weight(1f)) {
+        PaddedBringIntoView {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            contentPadding = PaddingValues(end = 2.dp),
+        ) {
+            itemsIndexed(options, key = { _, option -> "${keyPrefix}_${option.first}" }) { index, option ->
+                val value = option.first
+                val display = option.second
+                val selected = value == selectedValue
+                val focusKey = "${keyPrefix}_$value"
+                FocusableItem(
+                    isFocusTarget = initialFocusArmed && focusKey == initialTarget,
+                    leftBoundary = index == 0,
+                    rightBoundary = index == options.lastIndex,
+                    upBoundary = false,
+                    downBoundary = false,
+                    onFocused = { onFocusChanged(focusKey) },
+                    onClick = { onSelect(value) },
+                    shape = NovaDimens.ShapeControl,
+                    backgroundColor = if (selected) Accent else Surface.copy(alpha = 0.72f),
+                    focusedBackgroundColor = if (selected) Accent else SurfaceLight,
+                    focusColor = Color.White,
+                    restingBorder = if (selected) null else idleBorder,
+                    modifier = Modifier.height(28.dp),
+                ) { chipActive ->
+                    Box(
+                        Modifier.fillMaxHeight().padding(horizontal = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = display,
+                            color = when {
+                                selected -> Color.White
+                                chipActive -> Color.White
+                                else -> OnSurface.copy(alpha = 0.78f)
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        }
+        }
+    }
+}
+
+@Composable
+private fun RecommendFooter(
+    loadingMore: Boolean,
+    hasMore: Boolean,
+    loadMoreError: Boolean,
+) {
+    Box(
+        Modifier.fillMaxWidth().height(34.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            loadingMore -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    color = Accent,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("正在加载更多...", color = TextSecondary, fontSize = 11.5.sp)
+            }
+            loadMoreError -> Text(
+                "加载更多失败，返回顶部切换筛选后重试",
+                color = TextSecondary, fontSize = 11.5.sp,
+            )
+            hasMore -> Text(
+                "继续向下浏览，自动加载更多",
+                color = TextSecondary.copy(alpha = 0.65f), fontSize = 11.sp,
+            )
+            else -> Text(
+                "已经到底了",
+                color = TextSecondary.copy(alpha = 0.65f), fontSize = 11.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecommendMessageState(title: String, subtitle: String) {
+    Box(
+        Modifier.fillMaxWidth().height(170.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                    .background(Surface.copy(alpha = 0.85f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("✦", color = Accent, fontSize = 18.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(title, color = OnSurface.copy(alpha = 0.9f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = subtitle,
+                color = TextSecondary, fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}

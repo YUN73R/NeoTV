@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 与开屏图底色一致的品牌紫，用于冷启动首帧背景，衔接系统启动页与开屏图 -->
+    <color name="splash_bg">#8B5CF6</color>
+</resources>
