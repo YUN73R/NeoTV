@@ -10,7 +10,7 @@
   </p>
 </div>
 
-# NeoTV
+<div style="display: flex; align-items: center;gap: 10px;height: 60px"><img src="./app/src/main/res/drawable-nodpi/player_brand.png" style="height:40px" /><span style="font-size: 22px; font-weight: 600; margin-left: 8px">NeoTV<span></div>
 
 NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用，使用 **Kotlin + Jetpack Compose for TV** 原生开发。界面与交互参考极光 TV：海报推荐、豆瓣影视信息、多源聚合播放、电视直播、收藏与历史、主题配色，并针对遥控器方向键与焦点做了完整适配。
 
@@ -18,7 +18,7 @@ NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用�
 
 <details>
   <summary>点击查看项目封面图</summary>
-  <img align="center" src="https://raw.githubusercontent.com/YUN73R/NeoTV-RN/refs/heads/main/src/assets/images/start.png" alt="项目截图" style="max-width:600px">
+  <img align="center" src="./app/src/main/res/drawable-xhdpi/banner.png" alt="项目截图" style="max-width:600px">
 </details>
 
 ## ✨ 功能特性
