@@ -52,8 +52,14 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+    }
+
+    // 离线构建时 lint-gradle 依赖可能未缓存，关闭 release 的 lintVital 检查
+    lint {
+        checkReleaseBuilds = false
     }
 }
 

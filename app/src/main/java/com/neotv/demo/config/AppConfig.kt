@@ -103,9 +103,8 @@ object AppConfig {
     )
 
     /**
-     * App 内自更新的版本清单地址（Google 用户不可见，内置在 App 里）。
-     * 把项目根目录的 version.json 和 APK 传到 Gitee 后，把这里换成 version.json 的 raw 直链：
-     * https://gitee.com/<用户名>/<仓库>/raw/main/version.json
+     * App 内自更新的版本清单地址（用户不可见，内置在 App 里）。
+     * 项目根目录的 version.json 和 app-release.apk 已上传到 GitHub 仓库 main 分支。
      */
-    const val UPDATE_INFO_URL = "https://gitee.com/REPLACE_ME/NeoTV/raw/main/version.json"
+    const val UPDATE_INFO_URL = "https://raw.githubusercontent.com/YUN73R/NeoTV/main/version.json"
 }
