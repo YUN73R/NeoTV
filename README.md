@@ -20,7 +20,7 @@ NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用�
 
 <details>
   <summary>点击查看项目封面图</summary>
-  <img align="center" src="./app/src/main/res/drawable-xhdpi/banner.png" alt="项目截图" style="max-width:600px">
+  <img align="center" src="./app/src/main/res/drawable-nodpi/splash_start.png" alt="项目截图" style="max-width:100%">
 </details>
 
 ## ✨ 功能特性
