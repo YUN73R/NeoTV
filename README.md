@@ -21,7 +21,7 @@ NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用�
   <img align="center" src="https://raw.githubusercontent.com/YUN73R/NeoTV-RN/refs/heads/main/src/assets/images/start.png" alt="项目截图" style="max-width:600px">
 </details>
 
-## ✨ 功能特性[README.md](../aifreetvapp/README.md)
+## ✨ 功能特性
 
 ### 首页 / 推荐
 - 顶部品牌栏 + 频道导航，遥控器焦点上下左右平滑移动，支持跨行循环与回到页面顶部。
