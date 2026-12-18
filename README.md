@@ -155,41 +155,38 @@ org.gradle.java.home=C:\\Program Files\\Eclipse Adoptium\\jdk-17.0.19.10-hotspot
 
 请将其改为你自己的 **JDK 17** 路径，或删除这一行并确保环境变量 `JAVA_HOME` 指向 JDK 17。
 
-### 3. 构建 Debug APK
+### 3. 构建正式包（Release APK）
 
-Windows：
-
-```bash
-./gradlew assembleDebug
-```
-
-Linux / macOS：
+Windows / Linux / macOS：
 
 ```bash
-./gradlew assembleDebug
+./gradlew assembleRelease
 ```
 
-产物位置：
+正式包产物位置：
 
 ```text
-app/build/outputs/apk/debug/app-debug.apk
+app/build/outputs/apk/release/app-release.apk
 ```
+
+> 说明：当前项目未配置正式签名，执行 `assembleRelease` 默认会生成未签名包 `app/build/outputs/apk/release/app-release-unsigned.apk`；使用 Android Studio 或 `signingConfigs` 配置正式签名后，产物即为 `app-release.apk`。未签名包需要先签名才能安装到设备。
 
 ### 4. 安装到设备
 
 确保已开启 ADB 调试并连接设备：
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
 多设备时指定序列号：
 
 ```bash
 adb devices
-adb -s <设备序列号> install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s <设备序列号> install -r app/build/outputs/apk/release/app-release.apk
 ```
 
+如果需要用于本地调试的 Debug 包，可执行 `./gradlew assembleDebug`，产物位于 `app/build/outputs/apk/debug/app-debug.apk`。
 也可以直接在 Android Studio 中点击 Run 运行到 TV 模拟器或真机。
 
 ## ⚙️ 配置说明
