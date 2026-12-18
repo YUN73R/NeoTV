@@ -4,7 +4,10 @@ import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /** 播放层对外回调：只暴露 UI 需要知道的三件事 */
 interface PlayerListener {
@@ -18,7 +21,16 @@ interface PlayerListener {
  * 换源、重试、进度、错误回调都在这里处理，不动 UI。
  */
 class PlayerManager(context: Context) {
-    val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext).build().apply {
+    val player: ExoPlayer = run {
+        // 允许跨协议重定向（如 https 的聚合地址 302 跳到 http 的真实流），
+        // 否则 Media3 默认会拒绝这类降级跳转，导致虎牙等直播源报 302 播不了
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+        val dataSourceFactory = DefaultDataSource.Factory(context.applicationContext, httpFactory)
+        ExoPlayer.Builder(context.applicationContext)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
+    }.apply {
         setHandleAudioBecomingNoisy(true)
     }
 

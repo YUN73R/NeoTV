@@ -17,8 +17,8 @@ import kotlinx.coroutines.flow.Flow
 class MediaRepository(
     private val douban: DoubanApi = DoubanApi(),
     private val sources: PlaySourceRepository = PlaySourceRepository(),
-    private val live: LiveRepository = LiveRepository(),
     private val store: AppStore,
+    private val live: LiveRepository = LiveRepository(store),
 ) {
     suspend fun getHomeRows(): Pair<List<MediaItem>, List<MediaRow>> {
         val banner = runCatching { douban.loadWeekly() }.getOrDefault(emptyList())
@@ -42,7 +42,16 @@ class MediaRepository(
     suspend fun search(keyword: String): List<MediaItem> =
         runCatching { douban.search(keyword) }.getOrDefault(emptyList())
 
-    suspend fun getChannels(): List<MediaItem> = live.loadChannels(store.m3uUrl)
+    /** 加载直播频道（缓存优先，失败回退内置测试流） */
+    suspend fun getChannels(customM3uUrl: String = store.m3uUrl): LiveChannels =
+        live.loadChannels(customM3uUrl)
+
+    /** 强制刷新直播频道列表；失败返回 null */
+    suspend fun refreshChannels(customM3uUrl: String = store.m3uUrl): LiveChannels? =
+        live.refreshChannels(customM3uUrl)
+
+    /** 公开频道缓存是否过期，需要后台刷新 */
+    fun isLiveCacheStale(): Boolean = live.isPublicCacheStale()
 
     /** 推荐页筛选元数据（失败时返回内置兜底选项） */
     suspend fun getRecommendMeta(): RecommendMeta =

@@ -113,6 +113,12 @@ fun PlayerScreen(
     onSaveProgress: (Long, Long) -> Unit = { _, _ -> },
     /** 视频真正开始播放时回调一次：用于把该项记入观看历史 */
     onPlaybackStarted: () -> Unit = {},
+    /** 直播模式：无进度条/倍速/续播，上下键直接换台，确认键暂停/继续 */
+    liveMode: Boolean = false,
+    /** 直播频道列表（liveMode 时用于上下键换台与备用地址切换） */
+    liveChannels: List<MediaItem> = emptyList(),
+    /** 直播模式换台回调：用于记住上次观看的频道 */
+    onLiveChannelChanged: (MediaItem) -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -127,7 +133,40 @@ fun PlayerScreen(
     var playbackStarted by remember { mutableStateOf(false) }
 
     LaunchedEffect(playbackStarted) {
-        if (playbackStarted) onPlaybackStarted()
+        if (playbackStarted && !liveMode) onPlaybackStarted()
+    }
+
+    // ---- 直播模式状态 ----
+    val liveList = remember(liveChannels, item.id, liveMode) {
+        if (liveMode) liveChannels.ifEmpty { listOf(item) } else emptyList()
+    }
+    var liveIndex by remember(liveChannels, item.id) {
+        mutableStateOf(liveList.indexOfFirst { it.id == item.id }.let { if (it < 0) 0 else it })
+    }
+    val liveChannel = liveList.getOrNull(liveIndex) ?: item
+    var liveUrls by remember { mutableStateOf<List<String>>(emptyList()) }
+    var liveUrlIndex by remember { mutableStateOf(0) }
+    var liveToast by remember { mutableStateOf<String?>(null) }
+    var liveToastTick by remember { mutableStateOf(0) }
+    val liveRootRequester = remember { FocusRequester() }
+
+    /** 播放/切换直播频道：主地址失败自动尝试备用地址，全部失败进入无信号错误态 */
+    fun playLiveChannel(index: Int, showToast: Boolean) {
+        val ch = liveList.getOrNull(index) ?: return
+        val candidates = (listOf(ch.sourceUrl) + ch.altUrls).filter { it.isNotBlank() }
+        liveIndex = index
+        liveUrls = candidates
+        liveUrlIndex = 0
+        error = null
+        buffering = candidates.isNotEmpty()
+        playing = candidates.isNotEmpty()
+        playbackStarted = false
+        if (showToast) {
+            liveToast = "${(ch.channelNo.takeIf { it > 0 } ?: (index + 1)).toString().padStart(2, '0')} · ${ch.title}"
+            liveToastTick++
+        }
+        onLiveChannelChanged(ch)
+        if (candidates.isNotEmpty()) playerManager.play(candidates[0]) else error = "该频道暂时无信号"
     }
 
     // 控制层显隐与自动隐藏计时
@@ -174,7 +213,6 @@ fun PlayerScreen(
         resumeHintVisible = startPositionMs > 0L
         // 播放页由自己接管方向键（隐藏态快捷快进/唤出），所以越界方向不再交给 Activity 拦截
         FocusBoundaryState.update(left = true, right = true, up = true, down = true)
-        playerManager.play(item.sourceUrl, startPositionMs)
         val raw = playerManager.addListener(object : PlayerListener {
             override fun onPlayStateChanged(isPlaying: Boolean) {
                 playing = isPlaying
@@ -186,13 +224,32 @@ fun PlayerScreen(
             }
 
             override fun onError(message: String) {
-                error = message
-                buffering = false
+                if (liveMode) {
+                    // 主地址失败：自动切下一个备用地址；全部失败才提示无信号
+                    if (liveUrlIndex < liveUrls.lastIndex) {
+                        liveUrlIndex++
+                        buffering = true
+                        error = null
+                        playerManager.play(liveUrls[liveUrlIndex])
+                    } else {
+                        error = "该频道暂时无信号"
+                        buffering = false
+                    }
+                } else {
+                    error = message
+                    buffering = false
+                }
             }
         })
+        if (liveMode) {
+            val startIndex = liveList.indexOfFirst { it.id == item.id }.let { if (it < 0) 0 else it }
+            playLiveChannel(startIndex, showToast = false)
+        } else {
+            playerManager.play(item.sourceUrl, startPositionMs)
+        }
         onDispose {
-            // 记观看进度：刚开播(<10s)或已看到结尾(距结束<15s)不记，避免续播卡在片尾
-            if (playbackStarted) {
+            // 记观看进度：刚开播(<10s)或已看到结尾(距结束<15s)不记，避免续播卡在片尾；直播不记
+            if (!liveMode && playbackStarted) {
                 val pos = playerManager.currentPositionMs
                 val dur = playerManager.durationMs
                 onSaveProgress(if (dur > 0 && pos > 10_000 && pos < dur - 15_000) pos else 0L, dur)
@@ -204,8 +261,9 @@ fun PlayerScreen(
         }
     }
 
-    // 进度轮询
+    // 进度轮询（直播无进度条，不轮询）
     LaunchedEffect(item.id) {
+        if (liveMode) return@LaunchedEffect
         while (true) {
             val pos = playerManager.currentPositionMs
             positionMs = pos
@@ -215,9 +273,25 @@ fun PlayerScreen(
         }
     }
 
+    // 直播换台提示：1.8 秒后消失
+    LaunchedEffect(liveToastTick) {
+        if (liveToastTick > 0) {
+            delay(1800)
+            liveToast = null
+        }
+    }
+
+    // 直播模式：出错态消失（重连成功/换台）后把焦点收回到根节点，保证上下键继续可用
+    LaunchedEffect(error) {
+        if (liveMode && error == null) {
+            delay(80)
+            runCatching { liveRootRequester.requestFocus() }
+        }
+    }
+
     // 续播提示 5 秒后自动销毁；焦点离开按钮时立即销毁（在按钮的 onLostFocus 里处理）
     LaunchedEffect(item.id, resumeHintVisible) {
-        if (!resumeHintVisible) return@LaunchedEffect
+        if (!resumeHintVisible || liveMode) return@LaunchedEffect
         delay(5000)
         if (resumeHintVisible) {
             resumeHintVisible = false
@@ -226,16 +300,19 @@ fun PlayerScreen(
         }
     }
 
-    // 首次进入：有续播提示时默认焦点给「从头开始」，否则给播放/暂停键
+    // 首次进入：直播模式聚焦根节点接管上下键；点播有续播提示时默认焦点给「从头开始」，否则给播放/暂停键
     LaunchedEffect(item.id) {
         delay(180)
-        if (resumeHintVisible) runCatching { restartRequester.requestFocus() }
-        else runCatching { playPauseRequester.requestFocus() }
+        when {
+            liveMode -> runCatching { liveRootRequester.requestFocus() }
+            resumeHintVisible -> runCatching { restartRequester.requestFocus() }
+            else -> runCatching { playPauseRequester.requestFocus() }
+        }
     }
 
     // 播放中 4.5s 无操作自动隐藏控制层；暂停 / 缓冲 / 出错时不隐藏
     LaunchedEffect(controlsVisible, playing, buffering, error, interactionTick) {
-        if (controlsVisible && playing && !buffering && error == null) {
+        if (!liveMode && controlsVisible && playing && !buffering && error == null) {
             delay(4500)
             controlsVisible = false
         }
@@ -249,9 +326,10 @@ fun PlayerScreen(
         }
     }
 
-    // 控制层显示时按返回键先隐藏控制层，再按一次才退出播放页
+    // 点播：控制层显示时按返回键先隐藏控制层，再按一次才退出；直播：返回键直接退出
     BackHandler {
-        if (error == null && controlsVisible) controlsVisible = false
+        if (liveMode) onBack()
+        else if (error == null && controlsVisible) controlsVisible = false
         else onBack()
     }
 
@@ -265,7 +343,59 @@ fun PlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .then(
+                if (liveMode) Modifier.focusRequester(liveRootRequester).focusable() else Modifier
+            )
             .onPreviewKeyEvent { event ->
+                if (liveMode) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        val native = event.nativeKeyEvent
+                        when (native.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (liveList.size > 1) {
+                                    playLiveChannel((liveIndex - 1 + liveList.size) % liveList.size, showToast = true)
+                                }
+                                true
+                            }
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (liveList.size > 1) {
+                                    playLiveChannel((liveIndex + 1) % liveList.size, showToast = true)
+                                }
+                                true
+                            }
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                            android.view.KeyEvent.KEYCODE_ENTER,
+                            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+                            -> {
+                                if (error != null) playLiveChannel(liveIndex, showToast = false)
+                                else playerManager.togglePlayPause()
+                                true
+                            }
+                            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                                playerManager.togglePlayPause()
+                                true
+                            }
+                            // 直播不支持快进/快退
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                            android.view.KeyEvent.KEYCODE_MEDIA_REWIND,
+                            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> true
+                            else -> false
+                        }
+                    } else if (event.type == KeyEventType.KeyUp) {
+                        when (event.nativeKeyEvent.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_UP,
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                            android.view.KeyEvent.KEYCODE_ENTER,
+                            android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                            -> true
+                            else -> false
+                        }
+                    } else false
+                } else {
                 if (error != null) return@onPreviewKeyEvent false
                 val native = event.nativeKeyEvent
                 if (event.type == KeyEventType.KeyDown) {
@@ -313,6 +443,7 @@ fun PlayerScreen(
                         false
                     }
                 } else false
+                }
             },
     ) {
         AndroidView(
@@ -327,7 +458,148 @@ fun PlayerScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        if (error == null) {
+        if (liveMode) {
+            // 直播模式：无进度条 / 倍速 / 续播，常驻顶部频道信息与底部快捷键提示
+            if (error == null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color.Black.copy(alpha = 0.78f),
+                                    Color.Black.copy(alpha = 0.30f),
+                                    Color.Transparent,
+                                )
+                            )
+                        ),
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 28.dp, vertical = 22.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val liveLabel =
+                        "${(liveChannel.channelNo.takeIf { it > 0 } ?: (liveIndex + 1)).toString().padStart(2, '0')} · ${liveChannel.title}"
+                    Text(
+                        text = liveLabel,
+                        color = Color.White.copy(alpha = 0.94f),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Box(
+                        Modifier.clip(NovaDimens.ShapeBadge)
+                            .background(Accent.copy(alpha = 0.92f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text("直播", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(18.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(22.dp)) {
+                        Image(
+                            painter = painterResource(R.drawable.player_brand),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(20.dp).graphicsLayer { alpha = 0.6f },
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            "NeoTV", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp,
+                            modifier = Modifier.wrapContentHeight(Alignment.CenterVertically),
+                        )
+                    }
+                }
+                Text(
+                    text = "上下键换台 · 确认键暂停 / 继续 · 返回键退出",
+                    color = Color.White.copy(alpha = 0.55f),
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
+                )
+                if (buffering) {
+                    BufferingIndicator(modifier = Modifier.align(Alignment.Center))
+                }
+                if (!playing && !buffering) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.48f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_play),
+                            contentDescription = "已暂停",
+                            tint = Color.White,
+                            modifier = Modifier.offset(x = 2.dp).size(34.dp),
+                        )
+                    }
+                }
+                val toast = liveToast
+                if (toast != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 78.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 20.dp, vertical = 9.dp),
+                    ) {
+                        Text(toast, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                // 直播错误态：该频道暂时无信号，可重新连接或上下键换台
+                Column(
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Surface.copy(alpha = 0.85f))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.12f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("!", color = Accent, fontSize = 30.sp, fontWeight = FontWeight.Black)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("该频道暂时无信号", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = liveChannel.title,
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 13.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    RetryButton(
+                        text = "重新连接",
+                        autoFocus = true,
+                        onClick = {
+                            playLiveChannel(liveIndex, showToast = false)
+                        },
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        "按上下键切换其他频道 · 按返回键退出",
+                        color = Color.White.copy(alpha = 0.45f),
+                        fontSize = 12.5.sp,
+                    )
+                }
+            }
+        } else if (error == null) {
             // 控制层（顶部/底部压暗渐变 + 标题/按钮都随 controlsAlpha 一起淡出，
             // 隐藏后不能留下上下两片黑色渐变压在画面上）
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = controlsAlpha }) {

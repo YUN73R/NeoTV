@@ -54,7 +54,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neotv.demo.config.AppConfig
+import com.neotv.demo.config.LiveSourceEntry
 import com.neotv.demo.config.SourceSite
+import com.neotv.demo.data.LiveSource
+import com.neotv.demo.data.UpdateManager
 import com.neotv.demo.focus.FocusBoundaryState
 import com.neotv.demo.theme.Accent
 import com.neotv.demo.theme.Background
@@ -66,13 +69,8 @@ import com.neotv.demo.theme.OnSurface
 import com.neotv.demo.theme.Surface
 import com.neotv.demo.theme.SurfaceLight
 import com.neotv.demo.theme.TextSecondary
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * 设置页：播放源管理（内置源只读展示 + 自定义源增删）、直播 m3u 地址。
@@ -82,10 +80,23 @@ import java.net.URL
 @Composable
 fun SettingsScreen(
     sources: List<SourceSite>,
+    liveSources: List<LiveSourceEntry> = emptyList(),
     m3uUrl: String,
+    liveChannelCount: Int = 0,
+    liveSource: LiveSource = LiveSource.BUILTIN,
+    liveUpdatedAt: Long = 0L,
+    liveRefreshing: Boolean = false,
+    liveMessage: String? = null,
+    onLiveMessageShown: () -> Unit = {},
+    onRefreshLive: () -> Unit = {},
     onAddSource: (name: String, api: String) -> Unit,
     onRemoveSource: (key: String) -> Unit,
-    onM3uChange: (String) -> Unit,
+    /** 新增并立即切换到该直播源（name 名称，url 地址） */
+    onM3uChange: (String, String) -> Unit,
+    /** 切换到已保存的直播源（url 为空表示内置默认源） */
+    onSelectLiveSource: (String) -> Unit = {},
+    /** 删除已保存的直播源 */
+    onRemoveLiveSource: (id: String) -> Unit = {},
     onThemeChange: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -108,7 +119,10 @@ fun SettingsScreen(
     var showAbout by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateTag by remember { mutableStateOf<String?>(null) }
-    var updateUrl by remember { mutableStateOf("") }
+    var updateDownloadUrl by remember { mutableStateOf("") }
+    var updateChangelog by remember { mutableStateOf("") }
+    // 下载进度：-1 表示未在下载，0..100 为进度
+    var downloadProgress by remember { mutableStateOf(-1) }
     var notice by remember { mutableStateOf<String?>(null) }
     val aboutCardRequester = remember { FocusRequester() }
     val updateCardRequester = remember { FocusRequester() }
@@ -153,6 +167,14 @@ fun SettingsScreen(
         }
     }
 
+    // 直播源刷新 / 切换结果提示：借页面自带的底部 toast 展示
+    LaunchedEffect(liveMessage) {
+        if (liveMessage != null) {
+            notice = liveMessage
+            onLiveMessageShown()
+        }
+    }
+
     fun openUrl(url: String) {
         runCatching {
             context.startActivity(
@@ -161,22 +183,43 @@ fun SettingsScreen(
         }.onFailure { notice = "没有可打开链接的应用" }
     }
 
+    val updateManager = remember { UpdateManager(context) }
+
     fun checkForUpdates() {
         if (checkingUpdate) return
+        val infoUrl = AppConfig.UPDATE_INFO_URL
         checkingUpdate = true
         scope.launch {
-            val release = runCatching { fetchLatestRelease() }.getOrNull()
+            val info = updateManager.checkUpdate(infoUrl)
             checkingUpdate = false
-            if (release == null) {
-                notice = "检查更新失败，请检查网络后重试"
+            if (info == null) {
+                notice = "检查更新失败，请检查网络或更新地址"
                 return@launch
             }
-            val (tag, url) = release
-            if (isNewerVersion(tag, appVersion)) {
-                updateTag = tag
-                updateUrl = url
+            val currentCode = runCatching {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionCode
+            }.getOrDefault(0)
+            if (info.versionCode > currentCode) {
+                updateTag = "v${info.versionName}"
+                updateChangelog = info.changelog
+                updateDownloadUrl = info.apkUrl
             } else {
                 notice = "当前已是最新版本 v$appVersion"
+            }
+        }
+    }
+
+    fun startDownload() {
+        if (downloadProgress >= 0) return
+        val info = UpdateManager.UpdateInfo(
+            versionCode = 0, versionName = "", apkUrl = updateDownloadUrl, changelog = "",
+        )
+        downloadProgress = 0
+        scope.launch {
+            val ok = updateManager.downloadAndInstall(info) { p -> downloadProgress = p }
+            if (!ok) {
+                downloadProgress = -1
+                notice = "下载失败，请检查网络或 APK 地址"
             }
         }
     }
@@ -417,49 +460,158 @@ fun SettingsScreen(
 
             item(key = "__m3u_title__") {
                 // 与「播放源」区同一层级：标题 + 状态说明 + 说明文字 + 操作按钮，不再放通栏卡片
+                val sourceLabel = when {
+                    m3uUrl.isNotBlank() && liveSource == LiveSource.CUSTOM -> {
+                        liveSources.firstOrNull { it.url == m3uUrl }?.name ?: "自定义 m3u 地址"
+                    }
+                    m3uUrl.isNotBlank() -> "自定义地址未加载 · 已回退"
+                    liveSource == LiveSource.PUBLIC -> "IPTV"
+                    else -> "内置公开测试频道"
+                }
                 Column {
                     Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.width(4.dp).height(16.dp).clip(RoundedCornerShape(2.dp)).background(Gold))
                         Spacer(Modifier.width(8.dp))
-                        Text("直播 m3u 地址", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("直播源", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.width(10.dp))
-                        Text(
-                            if (m3uUrl.isBlank()) "未设置 · 使用内置公开测试频道" else "已设置自定义地址",
-                            color = TextSecondary, fontSize = 12.5.sp,
-                        )
+                        Text(sourceLabel, color = TextSecondary, fontSize = 12.5.sp)
                     }
                     Spacer(Modifier.height(7.dp))
                     Text(
-                        "留空保存将使用内置公开测试频道；输入完整 m3u / m3u8 地址后保存生效。",
+                        "选择一个直播源即切换频道列表；添加新地址后会自动切到该源，进直播页就是新频道。",
                         color = TextSecondary, fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "一行两个源卡片；聚焦按确认键切换，用户自定义源长按确认键删除。",
+                        color = TextSecondary.copy(alpha = 0.75f), fontSize = 11.5.sp,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "当前地址 · ${if (m3uUrl.isBlank()) "未设置" else m3uUrl}",
+                        buildString {
+                            append("当前频道 · $liveChannelCount 个")
+                            if (liveUpdatedAt > 0L) append(" · 更新于 ${formatLiveTime(liveUpdatedAt)}")
+                            if (m3uUrl.isNotBlank()) append(" · 地址 ${m3uUrl}")
+                        },
                         color = TextSecondary.copy(alpha = 0.75f), fontSize = 11.5.sp,
                         maxLines = 2,
                     )
+                    Spacer(Modifier.height(10.dp))
+                }
+            }
+
+            // 直播源卡片：内置 IPTV + 预设/自定义源，一行两个
+            // 统一的数据结构：name / url / active / preset / 点击 / 长按删除
+            data class SourceCard(
+                val key: String, val name: String, val url: String,
+                val active: Boolean, val preset: Boolean,
+                val onClick: () -> Unit, val onLongClick: (() -> Unit)?,
+            )
+            val cards = buildList {
+                add(SourceCard(
+                    key = "__builtin__", name = "IPTV", url = AppConfig.LIVE_PUBLIC_M3U,
+                    active = m3uUrl.isBlank(), preset = true,
+                    onClick = { onSelectLiveSource("") }, onLongClick = null,
+                ))
+                liveSources.forEach { src ->
+                    add(SourceCard(
+                        key = "live_source_${src.id}", name = src.name, url = src.url,
+                        active = src.url.isNotBlank() && src.url == m3uUrl,
+                        preset = src.id.startsWith("preset_"),
+                        onClick = { onSelectLiveSource(src.url) },
+                        onLongClick = if (src.id.startsWith("preset_")) null else { { onRemoveLiveSource(src.id) } },
+                    ))
+                }
+            }
+            cards.chunked(2).forEachIndexed { row, pair ->
+                item(key = "__live_source_row_${row}__") {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        pair.forEachIndexed { col, card ->
+                            FocusableItem(
+                                isFocusTarget = false,
+                                leftBoundary = col == 0,
+                                rightBoundary = col == pair.lastIndex,
+                                upBoundary = false, downBoundary = false,
+                                onFocused = {}, onClick = card.onClick,
+                                onLongClick = card.onLongClick,
+                                shape = NovaDimens.ShapeCard,
+                                backgroundColor = if (card.active) Accent else Surface,
+                                focusedBackgroundColor = if (card.active) Accent else SurfaceLight,
+                                focusColor = Color.White, focusScale = 1.02f,
+                                modifier = Modifier.weight(1f).height(64.dp),
+                            ) { itemActive ->
+                                Column(
+                                    Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Text(
+                                        card.name,
+                                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        card.url,
+                                        color = if (card.active || itemActive) Color.White.copy(alpha = 0.9f)
+                                        else TextSecondary,
+                                        fontSize = 10.5.sp, maxLines = 1,
+                                    )
+                                    if (card.active) {
+                                        Text("使用中", color = Color.White.copy(alpha = 0.85f), fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
             item(key = "__m3u_btn__") {
-                FocusableItem(
-                    isFocusTarget = false,
-                    leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
-                    onFocused = {}, onClick = { showM3u = true },
-                    requester = m3uRequester,
-                    shape = NovaDimens.ShapeAction, backgroundColor = Accent,
-                    focusedBackgroundColor = Accent, focusColor = Color.White,
-                    modifier = Modifier.height(NovaDimens.ActionHeight),
-                ) { active ->
-                    Box(
-                        Modifier.fillMaxHeight().padding(horizontal = 22.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = if (m3uUrl.isBlank()) "设置 m3u 地址" else "修改 m3u 地址",
-                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                        )
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FocusableItem(
+                        isFocusTarget = false,
+                        leftBoundary = true, rightBoundary = false, upBoundary = false, downBoundary = false,
+                        onFocused = {}, onClick = { showM3u = true },
+                        requester = m3uRequester,
+                        shape = NovaDimens.ShapeAction, backgroundColor = Accent,
+                        focusedBackgroundColor = Accent, focusColor = Color.White,
+                        modifier = Modifier.height(NovaDimens.ActionHeight),
+                    ) { active ->
+                        Box(
+                            Modifier.fillMaxHeight().padding(horizontal = 22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "+ 添加直播源",
+                                color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    FocusableItem(
+                        isFocusTarget = false,
+                        leftBoundary = false, rightBoundary = true, upBoundary = false, downBoundary = false,
+                        onFocused = {}, onClick = { if (!liveRefreshing) onRefreshLive() },
+                        shape = NovaDimens.ShapeAction, backgroundColor = Surface,
+                        focusedBackgroundColor = Accent, focusColor = Color.White,
+                        modifier = Modifier.height(NovaDimens.ActionHeight),
+                    ) { active ->
+                        Box(
+                            Modifier.fillMaxHeight().padding(horizontal = 22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (liveRefreshing) "正在刷新…" else "刷新频道列表",
+                                color = if (active) Color.White else OnSurface,
+                                fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                            )
+                        }
                     }
                 }
             }
@@ -554,9 +706,8 @@ fun SettingsScreen(
         // 直播 m3u 地址弹层
         if (showM3u) {
             M3uDialog(
-                initial = m3uUrl,
-                onSave = { value ->
-                    onM3uChange(value)
+                onSave = { name, url ->
+                    onM3uChange(name, url)
                     closeM3uDialog()
                 },
                 onCancel = closeM3uDialog,
@@ -578,7 +729,9 @@ fun SettingsScreen(
             UpdateFoundDialog(
                 tag = newTag,
                 currentVersion = appVersion,
-                onDownload = { updateTag = null; openUrl(updateUrl) },
+                changelog = updateChangelog,
+                progress = downloadProgress,
+                onDownload = { startDownload() },
                 onDismiss = {
                     updateTag = null
                     scope.launch { delay(60); runCatching { updateCardRequester.requestFocus() } }
@@ -600,6 +753,10 @@ fun SettingsScreen(
         }
     }
 }
+
+/** 直播源更新时间显示：MM-dd HH:mm */
+private fun formatLiveTime(ms: Long): String =
+    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
 
 /** 添加自定义播放源弹层：名称 + 接口地址，填写完成后保存 */
 @Composable
@@ -722,14 +879,15 @@ private fun AddSourceDialog(
     }
 }
 
-/** 直播 m3u 地址弹层：填写后保存，留空恢复内置测试频道 */
+/** 添加直播源弹层：填写名称与地址后保存，会自动加入源列表并立即切换过去 */
 @Composable
 private fun M3uDialog(
-    initial: String,
-    onSave: (String) -> Unit,
+    onSave: (String, String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var text by remember { mutableStateOf(initial) }
+    var nameText by remember { mutableStateOf("") }
+    var urlText by remember { mutableStateOf("") }
+    val nameRequester = remember { FocusRequester() }
     val inputRequester = remember { FocusRequester() }
     val cancelRequester = remember { FocusRequester() }
     val saveRequester = remember { FocusRequester() }
@@ -737,7 +895,11 @@ private fun M3uDialog(
 
     LaunchedEffect(Unit) {
         delay(120)
-        runCatching { inputRequester.requestFocus() }
+        runCatching { nameRequester.requestFocus() }
+    }
+    fun submit() {
+        keyboard?.hide()
+        if (urlText.isNotBlank()) onSave(nameText.trim(), urlText.trim())
     }
 
     Box(
@@ -755,23 +917,29 @@ private fun M3uDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(4.dp).height(16.dp).clip(RoundedCornerShape(2.dp)).background(Accent))
                 Spacer(Modifier.width(8.dp))
-                Text("直播 m3u 地址", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("添加直播源", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
             Text(
-                "留空保存将使用内置公开测试频道；输入完整 m3u/m3u8 地址后保存生效。",
+                "填写名称与完整 m3u/m3u8 地址，保存后会加入直播源列表并立即切换过去。",
                 color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp,
             )
             PlainInput(
-                value = text, onValueChange = { text = it },
+                value = nameText, onValueChange = { nameText = it },
+                placeholder = "名称，如：我的直播源",
+                onEscape = onCancel,
+                modifier = Modifier.focusRequester(nameRequester),
+                onUpKey = { runCatching { nameRequester.requestFocus() } },
+                onDownKey = { runCatching { inputRequester.requestFocus() } },
+                onSubmit = { runCatching { inputRequester.requestFocus() } },
+            )
+            PlainInput(
+                value = urlText, onValueChange = { urlText = it },
                 placeholder = "https://example.com/playlist.m3u",
                 onEscape = onCancel,
                 modifier = Modifier.focusRequester(inputRequester),
-                onUpKey = { runCatching { inputRequester.requestFocus() } },
+                onUpKey = { runCatching { nameRequester.requestFocus() } },
                 onDownKey = { runCatching { saveRequester.requestFocus() } },
-                onSubmit = {
-                    keyboard?.hide()
-                    onSave(text.trim())
-                },
+                onSubmit = { submit() },
             )
             Spacer(Modifier.height(4.dp))
             Row(
@@ -781,10 +949,7 @@ private fun M3uDialog(
                 FocusableItem(
                     isFocusTarget = false,
                     leftBoundary = true, rightBoundary = false, upBoundary = false, downBoundary = true,
-                    onFocused = {}, onClick = {
-                        keyboard?.hide()
-                        onCancel()
-                    },
+                    onFocused = {}, onClick = onCancel,
                     requester = cancelRequester,
                     onUpKey = { runCatching { inputRequester.requestFocus() } },
                     shape = NovaDimens.ShapeControl, backgroundColor = SurfaceLight,
@@ -804,12 +969,9 @@ private fun M3uDialog(
                     }
                 }
                 FocusableItem(
-                    isFocusTarget = true,
+                    isFocusTarget = false,
                     leftBoundary = false, rightBoundary = true, upBoundary = false, downBoundary = true,
-                    onFocused = {}, onClick = {
-                        keyboard?.hide()
-                        onSave(text.trim())
-                    },
+                    onFocused = {}, onClick = { submit() },
                     requester = saveRequester,
                     onUpKey = { runCatching { inputRequester.requestFocus() } },
                     shape = NovaDimens.ShapeControl, backgroundColor = Accent,
@@ -1015,14 +1177,17 @@ private fun AboutInfoRow(label: String, content: @Composable () -> Unit) {
     }
 }
 
-/** 发现新版本弹层：前往发布页下载 / 稍后 */
+/** 发现新版本弹层：显示更新说明，App 内下载安装 / 稍后 */
 @Composable
 private fun UpdateFoundDialog(
     tag: String,
     currentVersion: String,
+    changelog: String,
+    progress: Int,
     onDownload: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val downloading = progress >= 0
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.64f)),
         contentAlignment = Alignment.Center,
@@ -1046,9 +1211,28 @@ private fun UpdateFoundDialog(
             }
             Spacer(Modifier.height(9.dp))
             Text(
-                "当前版本 v$currentVersion，是否前往项目发布页查看并下载？",
+                "当前版本 v$currentVersion，将直接在 App 内下载并安装。",
                 color = TextSecondary, fontSize = 12.5.sp, lineHeight = 18.sp,
             )
+            if (changelog.isNotBlank()) {
+                Spacer(Modifier.height(7.dp))
+                Text("更新说明", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                Text(changelog, color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 6)
+            }
+            if (downloading) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    if (progress >= 100) "下载完成，正在安装…" else "正在下载 $progress%",
+                    color = Gold, fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(SurfaceLight)) {
+                    Box(
+                        Modifier.fillMaxWidth(progress / 100f).fillMaxHeight()
+                            .clip(RoundedCornerShape(3.dp)).background(Accent),
+                    )
+                }
+            }
             Spacer(Modifier.height(14.dp))
             Row(
                 Modifier.fillMaxWidth(),
@@ -1077,7 +1261,7 @@ private fun UpdateFoundDialog(
                 FocusableItem(
                     isFocusTarget = true,
                     leftBoundary = false, rightBoundary = true, upBoundary = true, downBoundary = true,
-                    onFocused = {}, onClick = onDownload,
+                    onFocused = {}, onClick = { if (!downloading) onDownload() },
                     shape = NovaDimens.ShapeControl, backgroundColor = Accent,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
                     focusScale = 1.02f,
@@ -1087,7 +1271,10 @@ private fun UpdateFoundDialog(
                         Modifier.fillMaxHeight().padding(horizontal = 22.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("前往下载", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (downloading) "下载中…" else "立即更新",
+                            color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
@@ -1095,37 +1282,4 @@ private fun UpdateFoundDialog(
     }
 }
 
-/** 读取 GitHub 最新 Release：返回 (tag, 发布页地址)；网络失败或无发布返回 null */
-private suspend fun fetchLatestRelease(): Pair<String, String>? = withContext(Dispatchers.IO) {
-    val conn = (URL("https://api.github.com/repos/YUN73R/neotv/releases/latest")
-        .openConnection() as HttpURLConnection).apply {
-        connectTimeout = 8000
-        readTimeout = 8000
-        setRequestProperty("Accept", "application/vnd.github+json")
-        setRequestProperty("User-Agent", "NeoTV")
-    }
-    try {
-        if (conn.responseCode !in 200..299) return@withContext null
-        val body = conn.inputStream.bufferedReader().use { it.readText() }
-        val json = JSONObject(body)
-        val tag = json.optString("tag_name").trim()
-        val url = json.optString("html_url").trim()
-        if (tag.isBlank()) null else tag to url
-    } finally {
-        conn.disconnect()
-    }
-}
-
-/** 版本号比较：提取前 3 段数字逐段对比（如 v1.0.0-arm64 → 1.0.0） */
-private fun isNewerVersion(latestTag: String, current: String): Boolean {
-    fun parts(v: String): List<Int> =
-        Regex("\\d+").findAll(v).take(3).map { it.value.toIntOrNull() ?: 0 }.toList()
-    val a = parts(latestTag)
-    val b = parts(current)
-    for (i in 0 until maxOf(a.size, b.size)) {
-        val x = a.getOrElse(i) { 0 }
-        val y = b.getOrElse(i) { 0 }
-        if (x != y) return x > y
-    }
-    return false
-}
+/** 更新地址工具已迁移到 data.UpdateManager（Gitee version.json 方案） */

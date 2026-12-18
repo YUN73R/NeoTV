@@ -137,7 +137,7 @@ NeoTV/
 ### 1. 克隆项目
 
 ```bash
-git clone <你的仓库地址>/NeoTV.git
+git clone https://github.com/YUN73R/NeoTV.git
 cd NeoTV
 ```
 

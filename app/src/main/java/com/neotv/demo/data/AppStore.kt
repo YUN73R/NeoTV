@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.neotv.demo.config.LiveSourceEntry
 import com.neotv.demo.config.SourceSite
 import com.neotv.demo.model.Episode
 import com.neotv.demo.model.MediaItem
@@ -27,6 +28,47 @@ class AppStore(context: Context) {
     var m3uUrl: String
         get() = sp.getString(KEY_M3U, "").orEmpty()
         set(value) = sp.edit().putString(KEY_M3U, value).apply()
+
+    /** 用户保存的直播源列表（默认源不入库，用空地址表示） */
+    var liveSources: List<LiveSourceEntry>
+        get() = getJson(KEY_LIVE_SOURCES, object : TypeToken<List<LiveSourceEntry>>() {}.type) ?: emptyList()
+        set(value) = putJson(KEY_LIVE_SOURCES, value)
+
+    /** App 内自更新：用户填写的版本清单地址（Gitee version.json 直链） */
+    var updateUrl: String
+        get() = sp.getString(KEY_UPDATE_URL, "").orEmpty()
+        set(value) = sp.edit().putString(KEY_UPDATE_URL, value).apply()
+
+    // ---- 直播频道缓存：公开列表与自定义列表分别缓存，附带更新时间 ----
+    /** 公开列表缓存对应的地址：默认源地址换了以后旧缓存自动失效 */
+    var livePublicUrl: String
+        get() = sp.getString(KEY_LIVE_PUBLIC_URL, "").orEmpty()
+        set(value) = sp.edit().putString(KEY_LIVE_PUBLIC_URL, value).apply()
+
+    var livePublicM3u: String
+        get() = sp.getString(KEY_LIVE_PUBLIC_M3U, "").orEmpty()
+        set(value) = sp.edit().putString(KEY_LIVE_PUBLIC_M3U, value).apply()
+
+    var livePublicUpdatedAt: Long
+        get() = sp.getLong(KEY_LIVE_PUBLIC_AT, 0L)
+        set(value) = sp.edit().putLong(KEY_LIVE_PUBLIC_AT, value).apply()
+
+    var liveCustomUrl: String
+        get() = sp.getString(KEY_LIVE_CUSTOM_URL, "").orEmpty()
+        set(value) = sp.edit().putString(KEY_LIVE_CUSTOM_URL, value).apply()
+
+    var liveCustomM3u: String
+        get() = sp.getString(KEY_LIVE_CUSTOM_M3U, "").orEmpty()
+        set(value) = sp.edit().putString(KEY_LIVE_CUSTOM_M3U, value).apply()
+
+    var liveCustomUpdatedAt: Long
+        get() = sp.getLong(KEY_LIVE_CUSTOM_AT, 0L)
+        set(value) = sp.edit().putLong(KEY_LIVE_CUSTOM_AT, value).apply()
+
+    /** 上次观看的直播频道 id：再进直播页时恢复 */
+    var liveLastChannelId: String
+        get() = sp.getString(KEY_LIVE_LAST_CHANNEL, "").orEmpty()
+        set(value) = sp.edit().putString(KEY_LIVE_LAST_CHANNEL, value).apply()
 
     // ---- 主题配色 id（空字符串 = 用默认主题）----
     var themeId: String
@@ -159,6 +201,15 @@ class AppStore(context: Context) {
     companion object {
         private const val KEY_SOURCES = "sources"
         private const val KEY_M3U = "m3u_url"
+        private const val KEY_LIVE_SOURCES = "live_sources"
+        private const val KEY_UPDATE_URL = "update_url"
+        private const val KEY_LIVE_PUBLIC_URL = "live_public_url"
+        private const val KEY_LIVE_PUBLIC_M3U = "live_public_m3u"
+        private const val KEY_LIVE_PUBLIC_AT = "live_public_updated_at"
+        private const val KEY_LIVE_CUSTOM_URL = "live_custom_url"
+        private const val KEY_LIVE_CUSTOM_M3U = "live_custom_m3u"
+        private const val KEY_LIVE_CUSTOM_AT = "live_custom_updated_at"
+        private const val KEY_LIVE_LAST_CHANNEL = "live_last_channel"
         private const val KEY_FAVORITES = "favorites"
         private const val KEY_HISTORY = "history"
         private const val KEY_HISTORY_V2 = "history_v2"

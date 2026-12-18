@@ -24,6 +24,16 @@ android {
         versionName = "0.1.0"
     }
 
+    // 正式版签名（个人自用项目，密钥随仓库保存；发布时请勿外传 keystore）
+    signingConfigs {
+        create("release") {
+            storeFile = file("neotv-release.jks")
+            storePassword = "neotv2026"
+            keyAlias = "neotv"
+            keyPassword = "neotv2026"
+        }
+    }
+
     buildFeatures {
         compose = true
     }

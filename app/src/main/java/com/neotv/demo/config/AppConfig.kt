@@ -13,6 +13,9 @@ package com.neotv.demo.config
  */
 data class SourceSite(val key: String, val name: String, val api: String, val detail: String? = null)
 
+/** 用户保存的直播源：id 用于增删，name 展示在设置页，url 为完整 m3u/m3u8 地址 */
+data class LiveSourceEntry(val id: String, val name: String, val url: String)
+
 object AppConfig {
     /** 内置聚合源：移植自旧项目配置，全部参与并发查询 */
     val PLAY_SOURCES: List<SourceSite> = listOf(
@@ -53,6 +56,26 @@ object AppConfig {
     const val DEMO_HLS_2 = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
     const val DEMO_MP4 = "https://media.w3.org/2010/05/sintel/trailer.mp4"
 
+    /**
+     * 公开直播频道列表（默认直播源，标准 m3u 格式：央视频道 / 卫视频道 / 地方频道 / 电影频道等）：
+     * 首次加载成功后写入本地缓存，之后优先用缓存并支持手动/过期刷新；
+     * 拉取失败时依次回退到缓存、内置公开测试流。
+     */
+    const val LIVE_PUBLIC_M3U = "https://live.zbds.top/tv/iptv4.m3u"
+
+    /**
+     * 内置预设直播源（设置页可一键切换，与自定义源一样进入列表后即可换频道）。
+     * - 宝盒动态源 cs.php：堡盒TV 实际在用的直播接口，返回 m3u（虎牙直播聚合），
+     *   实测 723 个频道地址 10/10 可用，是真正能播的源。
+     * - 注意：曾试过 bhzb.txt（APK 内置备用清单），但它的频道地址已全部失效，未采用。
+     */
+    val PRESET_LIVE_SOURCES: List<LiveSourceEntry> = listOf(
+        LiveSourceEntry("preset_bh_dynamic", "动态源", "https://bh.bhkj.de5.net/cs.php"),
+    )
+
+    /** 已失效的历史直播源地址：命中时自动回退到默认源，避免用户卡在播不出的源上 */
+    val DEAD_LIVE_SOURCES = setOf("https://3043.kstore.space/bhvip/bhzb.txt")
+
     const val DOUBAN_BASE = "https://m.douban.com/rexxar/api/v2/"
     const val DOUBAN_REFERER = "https://m.douban.com/"
     const val UA =
@@ -78,4 +101,11 @@ object AppConfig {
         DoubanTab("动画", "tv", "tv", "tv_animation"),
         DoubanTab("纪录片", "tv", "tv", "tv_documentary"),
     )
+
+    /**
+     * App 内自更新的版本清单地址（Google 用户不可见，内置在 App 里）。
+     * 把项目根目录的 version.json 和 APK 传到 Gitee 后，把这里换成 version.json 的 raw 直链：
+     * https://gitee.com/<用户名>/<仓库>/raw/main/version.json
+     */
+    const val UPDATE_INFO_URL = "https://gitee.com/REPLACE_ME/NeoTV/raw/main/version.json"
 }

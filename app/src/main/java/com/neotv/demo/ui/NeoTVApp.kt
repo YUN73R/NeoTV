@@ -29,8 +29,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.neotv.demo.R
 import com.neotv.demo.config.AppConfig
+import com.neotv.demo.config.LiveSourceEntry
 import com.neotv.demo.config.SourceSite
 import com.neotv.demo.data.AppStore
+import com.neotv.demo.data.LiveChannels
+import com.neotv.demo.data.LiveSource
 import com.neotv.demo.data.MediaRepository
 import com.neotv.demo.data.SourceResolveState
 import com.neotv.demo.focus.FocusMemory
@@ -85,6 +88,12 @@ fun NeoTVApp(
     var rows by remember { mutableStateOf<List<MediaRow>>(emptyList()) }
     var homeLoading by remember { mutableStateOf(true) }
     var channels by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    // 直播源状态：来源 / 更新时间 / 首次加载中 / 刷新中 / 刷新结果提示
+    var liveSource by remember { mutableStateOf(LiveSource.BUILTIN) }
+    var liveUpdatedAt by remember { mutableStateOf(0L) }
+    var liveLoading by remember { mutableStateOf(true) }
+    var liveRefreshing by remember { mutableStateOf(false) }
+    var liveMessage by remember { mutableStateOf<String?>(null) }
 
     var route by remember { mutableStateOf<Route>(Route.Home) }
     // 首页滚动位置 / 选中频道提到顶层：进入详情再返回时不丢滚动位置与选中态
@@ -101,7 +110,11 @@ fun NeoTVApp(
     var favoriteVersion by remember { mutableStateOf(0) }
     var historyVersion by remember { mutableStateOf(0) }
     var sources by remember { mutableStateOf<List<SourceSite>>(store.sources) }
-    var m3uUrl by remember { mutableStateOf(store.m3uUrl) }
+    // 与默认源同址的历史数据归一为空地址，使其显示为「内置公开源」
+    var m3uUrl by remember {
+        mutableStateOf(store.m3uUrl.takeIf { it != AppConfig.LIVE_PUBLIC_M3U }.orEmpty())
+    }
+    var liveSources by remember { mutableStateOf<List<LiveSourceEntry>>(store.liveSources) }
     // 详情/片源解析放在 App 级作用域：进出播放器不取消、不重查（详情页的 LaunchedEffect
     // 会随 AnimatedContent 切走而销毁，直接在那里 collect 退回时就会从头再请求一遍片源）
     val appScope = rememberCoroutineScope()
@@ -141,8 +154,61 @@ fun NeoTVApp(
         rows = r
         homeLoading = false
     }
+    fun applyLive(result: LiveChannels) {
+        channels = result.channels
+        liveSource = result.source
+        liveUpdatedAt = result.updatedAt
+    }
+
+    /** 切换直播源：立即换频道列表，并清掉上次频道，保证进直播页从新源第一个频道开始 */
+    fun switchLiveSource(url: String, successMessage: String? = null) {
+        var trimmed = url.trim()
+        // 已知失效源：不切换，提示用户并保留当前源
+        if (trimmed in AppConfig.DEAD_LIVE_SOURCES) {
+            liveMessage = "该直播源频道已全部失效，已为你跳过"
+            return
+        }
+        store.m3uUrl = trimmed
+        store.liveLastChannelId = ""
+        m3uUrl = trimmed
+        liveLoading = true
+        appScope.launch {
+            val res = repository.getChannels(trimmed)
+            applyLive(res)
+            liveLoading = false
+            val fallback = when {
+                trimmed.isNotBlank() && res.source == LiveSource.CUSTOM ->
+                    "已切换直播源 · 共 ${res.channels.size} 个频道"
+                trimmed.isNotBlank() ->
+                    "直播源加载失败，已回退到${if (res.source == LiveSource.PUBLIC) "公开频道" else "内置测试频道"}"
+                res.source == LiveSource.PUBLIC -> "已切换内置公开源 · 共 ${res.channels.size} 个频道"
+                else -> "内置源加载失败 · 共 ${res.channels.size} 个测试频道"
+            }
+            liveMessage = successMessage ?: fallback
+        }
+    }
+
+    /** 从地址推导直播源显示名：取域名，失败则用「直播源」 */
+    fun sourceNameOf(url: String): String = runCatching {
+        java.net.URI(url).host
+    }.getOrNull().takeUnless { it.isNullOrBlank() } ?: "直播源"
+
     LaunchedEffect(Unit) {
-        channels = repository.getChannels()
+        // 历史遗留的失效源（宝盒 bhzb.txt，频道地址全部过期）自动回退到默认源
+        if (store.m3uUrl in AppConfig.DEAD_LIVE_SOURCES) {
+            store.m3uUrl = ""
+            m3uUrl = ""
+        }
+        // 旧版本把默认源地址存进了 m3uUrl，归一成空地址，避免被识别成「自定义源」
+        if (store.m3uUrl == AppConfig.LIVE_PUBLIC_M3U) store.m3uUrl = ""
+        // 进应用就先把频道列表准备好：优先本地缓存，没有缓存才拉取公开列表，失败回退内置测试流
+        val first = repository.getChannels(store.m3uUrl)
+        applyLive(first)
+        liveLoading = false
+        // 公开列表缓存过期（超过 6 小时）：后台静默刷新，不打扰当前观看
+        if (store.m3uUrl.isBlank() && first.source == LiveSource.PUBLIC && repository.isLiveCacheStale()) {
+            repository.refreshChannels(store.m3uUrl)?.let { fresh -> applyLive(fresh) }
+        }
     }
     LaunchedEffect(searchKeyword) {
         val kw = searchKeyword.trim()
@@ -230,10 +296,10 @@ fun NeoTVApp(
 
         Route.Live -> LiveScreen(
             channels = channels,
+            loading = liveLoading,
+            initialChannelId = store.liveLastChannelId,
+            onChannelSelected = { item -> store.liveLastChannelId = item.id },
             onBack = { route = Route.Home },
-            onFullScreen = { item ->
-                route = Route.Player(item, Episode(item.title, item.sourceUrl), fromLive = true)
-            },
             modifier = Modifier,
         )
 
@@ -284,7 +350,29 @@ fun NeoTVApp(
         )
 
         Route.Settings -> SettingsScreen(
-            sources = sources, m3uUrl = m3uUrl,
+            // 内置预设源（宝盒直播等）排在自定义源前面，不可删除
+            sources = sources, liveSources = AppConfig.PRESET_LIVE_SOURCES + liveSources, m3uUrl = m3uUrl,
+            liveChannelCount = channels.size,
+            liveSource = liveSource,
+            liveUpdatedAt = liveUpdatedAt,
+            liveRefreshing = liveRefreshing,
+            liveMessage = liveMessage,
+            onLiveMessageShown = { liveMessage = null },
+            onRefreshLive = {
+                if (!liveRefreshing) {
+                    liveRefreshing = true
+                    appScope.launch {
+                        val fresh = repository.refreshChannels(store.m3uUrl)
+                        liveRefreshing = false
+                        if (fresh != null) {
+                            applyLive(fresh)
+                            liveMessage = "频道列表已更新 · 共 ${fresh.channels.size} 个频道"
+                        } else {
+                            liveMessage = "刷新失败，请检查网络后重试"
+                        }
+                    }
+                }
+            },
             onAddSource = { name, api ->
                 val site = SourceSite("custom_${System.currentTimeMillis()}", name, api)
                 store.sources = store.sources + site
@@ -294,9 +382,30 @@ fun NeoTVApp(
                 store.sources = store.sources.filterNot { it.key == key }
                 sources = store.sources
             },
-            onM3uChange = { url ->
-                store.m3uUrl = url
-                m3uUrl = url
+            onM3uChange = { name, url ->
+                val trimmed = url.trim()
+                val displayName = name.trim().ifBlank { sourceNameOf(trimmed) }
+                // 同地址已保存过就不再重复添加，直接切过去
+                val existing = liveSources.firstOrNull { it.url == trimmed }
+                if (existing == null) {
+                    val entry = LiveSourceEntry(
+                        id = "m3u_${System.currentTimeMillis()}",
+                        name = displayName, url = trimmed,
+                    )
+                    val updated = liveSources + entry
+                    store.liveSources = updated
+                    liveSources = updated
+                }
+                switchLiveSource(trimmed, "已添加并切换到直播源 · $displayName")
+            },
+            onSelectLiveSource = { url -> switchLiveSource(url) },
+            onRemoveLiveSource = { id ->
+                if (id.startsWith("preset_")) return@SettingsScreen  // 内置预设源不可删除
+                val removed = liveSources.firstOrNull { it.id == id }
+                val updated = liveSources.filterNot { it.id == id }
+                store.liveSources = updated
+                liveSources = updated
+                if (removed?.url == m3uUrl) switchLiveSource("") else liveMessage = "直播源已删除"
             },
             onThemeChange = { id ->
                 NovaTheme.select(id)
@@ -328,6 +437,9 @@ fun NeoTVApp(
             val progressKey = "${current.item.id}_${current.episode.name}"
             PlayerScreen(
                 item = current.item, title = current.episode.name,
+                liveMode = current.fromLive,
+                liveChannels = if (current.fromLive) channels else emptyList(),
+                onLiveChannelChanged = { item -> store.liveLastChannelId = item.id },
                 startPositionMs = if (current.fromLive) 0L
                 else remember(progressKey) { store.getProgress(progressKey) },
                 onSaveProgress = { ms, duration ->

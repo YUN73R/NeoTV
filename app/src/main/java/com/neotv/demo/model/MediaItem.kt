@@ -21,6 +21,12 @@ data class MediaItem(
     val actors: String = "",
     val intro: String = "",
     val region: String = "",
+    /** 直播频道分组（央视 / 卫视 / 新闻…），仅直播频道使用 */
+    val group: String = "",
+    /** 直播备用地址：主地址播放失败时按顺序尝试 */
+    val altUrls: List<String> = emptyList(),
+    /** 直播频道号（从 1 开始，按分组和原始顺序编号） */
+    val channelNo: Int = 0,
 ) {
     /** 评分是否可用（未上映 / 评价人数不足时豆瓣返回 0） */
     val hasRating: Boolean
