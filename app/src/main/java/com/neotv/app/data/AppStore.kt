@@ -8,6 +8,7 @@ import com.neotv.app.config.LiveSourceEntry
 import com.neotv.app.config.SourceSite
 import com.neotv.app.model.Episode
 import com.neotv.app.model.MediaItem
+import com.neotv.app.model.MusicTrack
 import com.neotv.app.model.WatchRecord
 
 /**
@@ -25,6 +26,7 @@ class AppStore(context: Context) {
     private var favoritesCache: List<MediaItem>? = null
     private var historyCache: List<WatchRecord>? = null
     private var searchHistoryCache: List<String>? = null
+    private var musicFavoritesCache: List<MusicTrack>? = null
 
     // ---- 播放源配置 ----
     var sources: List<SourceSite>
@@ -204,6 +206,25 @@ class AppStore(context: Context) {
         searchHistory = list.take(12)
     }
 
+    // ---- 音乐收藏 ----
+    var musicFavorites: List<MusicTrack>
+        get() = musicFavoritesCache
+            ?: (getJson(KEY_MUSIC_FAVORITES, object : TypeToken<List<MusicTrack>>() {}.type)
+                ?: emptyList<MusicTrack>()).also { musicFavoritesCache = it }
+        set(value) {
+            musicFavoritesCache = value
+            putJson(KEY_MUSIC_FAVORITES, value)
+        }
+
+    fun toggleMusicFavorite(track: MusicTrack) {
+        val list = musicFavorites.toMutableList()
+        if (list.any { it.id == track.id }) list.removeAll { it.id == track.id }
+        else list.add(0, track)
+        musicFavorites = list
+    }
+
+    fun isMusicFavorite(id: String): Boolean = musicFavorites.any { it.id == id }
+
     // ---- 播放进度（key = 影片 id + 集名）----
     fun getProgress(key: String): Long = sp.getLong("${KEY_PROGRESS}_$key", 0L)
     fun saveProgress(key: String, positionMs: Long) {
@@ -238,5 +259,6 @@ class AppStore(context: Context) {
         private const val KEY_PROGRESS = "progress_"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_THEME = "theme_id"
+        private const val KEY_MUSIC_FAVORITES = "music_favorites"
     }
 }

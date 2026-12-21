@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -13,6 +15,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 interface PlayerListener {
     fun onPlayStateChanged(isPlaying: Boolean) {}
     fun onBufferingChanged(buffering: Boolean) {}
+    fun onPlaybackEnded() {}
     fun onError(message: String) {}
 }
 
@@ -29,6 +32,14 @@ class PlayerManager(context: Context) {
         val dataSourceFactory = DefaultDataSource.Factory(context.applicationContext, httpFactory)
         ExoPlayer.Builder(context.applicationContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .setAllowedCapturePolicy(C.ALLOW_CAPTURE_BY_ALL)
+                    .build(),
+                true,
+            )
             .build()
     }.apply {
         setHandleAudioBecomingNoisy(true)
@@ -100,6 +111,7 @@ class PlayerManager(context: Context) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 listener.onBufferingChanged(playbackState == Player.STATE_BUFFERING)
+                if (playbackState == Player.STATE_ENDED) listener.onPlaybackEnded()
             }
 
             override fun onPlayerError(error: PlaybackException) {

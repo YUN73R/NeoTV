@@ -35,6 +35,7 @@ import com.neotv.app.data.AppStore
 import com.neotv.app.data.LiveChannels
 import com.neotv.app.data.LiveSource
 import com.neotv.app.data.MediaRepository
+import com.neotv.app.data.MusicRepository
 import com.neotv.app.data.SourceResolveState
 import com.neotv.app.focus.FocusMemory
 import com.neotv.app.model.Episode
@@ -52,6 +53,7 @@ private sealed interface Route {
     data object Home : Route
     data object Search : Route
     data object Live : Route
+    data object Music : Route
     data object Favorites : Route
     data object History : Route
     data object Settings : Route
@@ -84,6 +86,7 @@ fun NeoTVApp(
     }
     val store = remember { AppStore(context) }
     val repository = remember { MediaRepository(store = store) }
+    val musicRepository = remember { MusicRepository() }
 
     var banner by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var rows by remember { mutableStateOf<List<MediaRow>>(emptyList()) }
@@ -262,6 +265,7 @@ fun NeoTVApp(
             },
             onRecommendClick = { route = Route.Recommend },
             onLiveClick = { route = Route.Live },
+            onMusicClick = { route = Route.Music },
             onFavoritesClick = { route = Route.Favorites },
             onHistoryClick = { route = Route.History },
             onSettingsClick = { route = Route.Settings },
@@ -302,6 +306,13 @@ fun NeoTVApp(
             loading = liveLoading,
             initialChannelId = store.liveLastChannelId,
             onChannelSelected = { item -> store.liveLastChannelId = item.id },
+            onBack = { route = Route.Home },
+            modifier = Modifier,
+        )
+
+        Route.Music -> MusicScreen(
+            repository = musicRepository,
+            store = store,
             onBack = { route = Route.Home },
             modifier = Modifier,
         )
@@ -488,7 +499,7 @@ fun NeoTVApp(
 /** 页面层级：用于决定转场方向（前进/返回） */
 private fun Route.depth(): Int = when (this) {
     Route.Home -> 0
-    Route.Search, Route.Live, Route.Favorites, Route.History, Route.Settings, Route.Recommend -> 1
+    Route.Search, Route.Live, Route.Music, Route.Favorites, Route.History, Route.Settings, Route.Recommend -> 1
     is Route.Detail -> from.depth() + 1
     is Route.Player -> if (fromLive) 2 else detailFrom.depth() + 2
 }
