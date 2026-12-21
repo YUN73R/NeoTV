@@ -99,13 +99,19 @@ elif [ "$PLATFORM" = "gitee" ]; then
   REPO="YUN73R/NeoTV"
   API="https://gitee.com/api/v5/repos/$REPO/releases"
   # Gitee API 需要「私人令牌」，不能用登录密码（git 凭据里存的是登录密码）。
-  # 优先用环境变量 GITEE_TOKEN，其次从 git 凭据读取（若用户把令牌存进了凭据）。
+  # 令牌读取优先级：环境变量 GITEE_TOKEN > ~/.gitee_token 文件。
+  TOKEN_FILE="$HOME/.gitee_token"
   TOKEN="${GITEE_TOKEN:-}"
-  if [ -z "$TOKEN" ]; then
-    TOKEN=$(get_token gitee.com)
-    echo "提示：未设置 GITEE_TOKEN，尝试从 git 凭据读取（若是登录密码会 401）"
+  if [ -z "$TOKEN" ] && [ -f "$TOKEN_FILE" ]; then
+    TOKEN=$(cat "$TOKEN_FILE" | tr -d '\r\n')
+    echo "已从 $TOKEN_FILE 读取令牌"
   fi
-  [ -n "$TOKEN" ] || { echo "错误：未找到 Gitee 令牌。请设置 GITEE_TOKEN 环境变量（Gitee 私人令牌）"; exit 1; }
+  if [ -z "$TOKEN" ]; then
+    echo "错误：未找到 Gitee 私人令牌。二选一："
+    echo "  1) 临时：GITEE_TOKEN=\"你的令牌\" bash publish-release.sh gitee"
+    echo "  2) 永久：echo '你的令牌' > ~/.gitee_token && chmod 600 ~/.gitee_token"
+    exit 1
+  fi
   echo "已读取 Gitee 令牌（长度 ${#TOKEN}）"
 
   echo "== 查询 Release $TAG =="
@@ -121,7 +127,7 @@ elif [ "$PLATFORM" = "gitee" ]; then
   fi
 
   echo "== 上传 APK =="
-  RES=$($CURL -sL -F "access_token=$TOKEN" -F "file=@$APK" --max-time 180 "$API/$RID/attachments" 2>/dev/null)
+  RES=$($CURL -sL -F "access_token=$TOKEN" -F "file=@$APK" --max-time 180 "$API/$RID/attach_files" 2>/dev/null)
   URL=$(echo "$RES" | extract_url)
   echo "发布结果：${URL:-$RES}"
 
