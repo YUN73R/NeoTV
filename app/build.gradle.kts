@@ -12,9 +12,6 @@ kotlin {
     }
 }
 
-// 使用独立构建目录，避免旧 build 产物被占用时无法清理
-layout.buildDirectory = file("build2")
-
 android {
     namespace = "com.neotv.app"
     compileSdk = 36
