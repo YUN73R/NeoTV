@@ -20,7 +20,7 @@ android {
         applicationId = "com.neotv.demo"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
+        versionCode = 1
         versionName = "1.0.0"
     }
 
