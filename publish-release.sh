@@ -1,116 +1,115 @@
 #!/bin/bash
-# 一键把正式版 APK 发布到 Release（无需浏览器手动上传）
-# 用法：
-#   ./publish-release.sh github    发布到 GitHub Releases
-#   ./publish-release.sh gitee     发布到 Gitee Releases
+# 一键把正式版 APK 发布到 Release（纯 bash，无 python 依赖）
+# 用法（Git Bash 里）：
+#   bash publish-release.sh github    发布到 GitHub Releases
+#   bash publish-release.sh gitee     发布到 Gitee Releases
 #
-# 版本号、tag、更新说明都从项目根目录 version.json 读取；
-# token 从 git 凭据管理器读取（git push 能用就说明凭据有效），无需手动填。
-# 需要能访问对应平台的 API（api.github.com / gitee.com/api/v5）。
+# 版本号、tag、更新说明从 version.json 读取；token 从 git 凭据读取，无需手填。
 
-set -e
-cd "$(dirname "$0")"
+echo "=== publish-release 启动 ==="
+cd "$(dirname "$0")" || exit 1
 
 PLATFORM="${1:-github}"
 APK="app-release.apk"
 VFILE="version.json"
 
-if [ ! -f "$APK" ]; then
-  echo "错误：找不到 $APK，请先把正式包放到项目根目录"
-  exit 1
-fi
-if [ ! -f "$VFILE" ]; then
-  echo "错误：找不到 $VFILE"
-  exit 1
-fi
+# 环境自检
+for cmd in curl git grep sed; do
+  command -v "$cmd" >/dev/null 2>&1 || { echo "错误：缺少 $cmd"; exit 1; }
+done
+[ -f "$APK" ] || { echo "错误：找不到 $APK"; exit 1; }
+[ -f "$VFILE" ] || { echo "错误：找不到 $VFILE"; exit 1; }
 
-# 从 version.json 读取 versionName / changelog，tag 用 v<versionName>
-VNAME=$(python3 -c 'import json;print(json.load(open("version.json"))["versionName"])')
-CHANGELOG=$(python3 -c 'import json;print(json.load(open("version.json")).get("changelog",""))')
+# 用 sed 从 version.json 提取字段（简单 JSON，逐行取值）
+json_str() {
+  # $1=key，返回其字符串值
+  sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$VFILE" | head -1
+}
+VNAME=$(json_str versionName)
+CHANGELOG=$(json_str changelog)
 TAG="v$VNAME"
 echo "版本 $VNAME · tag $TAG · 包 $APK"
+[ -n "$VNAME" ] || { echo "错误：无法从 version.json 读取 versionName"; exit 1; }
+
+# 把 changelog 里的 \n 转成真实换行，再做 JSON 转义（反斜杠、引号、换行）
+esc_json() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r$//' | awk '{printf "%s\\n", $0}' | sed 's/\\n$//'
+}
+CHANGELOG_JSON=$(esc_json "$CHANGELOG")
+
+# 从 git 凭据读 token
+get_token() {
+  printf "protocol=https\nhost=%s\n\n" "$1" | git credential fill 2>/dev/null | sed -n 's/^password=//p' | head -1
+}
+
+# 从一个 JSON 里提取 id 字段（第一个 "id": 数字）
+extract_id() {
+  sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1
+}
+# 提取 browser_download_url
+extract_url() {
+  sed -n 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1
+}
 
 if [ "$PLATFORM" = "github" ]; then
   REPO="YUN73R/NeoTV"
-  HOST="github.com"
   API="https://api.github.com/repos/$REPO/releases"
-  CRED=$(printf "protocol=https\nhost=github.com\n\n" | git credential fill 2>/dev/null || true)
-  TOKEN=$(echo "$CRED" | grep '^password=' | sed 's/^password=//')
-  if [ -z "$TOKEN" ]; then
-    echo "错误：未找到 GitHub 凭据，请先确保 git push 能正常执行"
+  TOKEN=$(get_token github.com)
+  [ -n "$TOKEN" ] || { echo "错误：未找到 GitHub 凭据，请确认 git push 能正常执行"; exit 1; }
+  echo "已读取 GitHub 凭据（长度 ${#TOKEN}）"
+
+  echo "== 连通性测试 api.github.com =="
+  CODE=$(curl -sL -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $TOKEN" --max-time 15 "$API" 2>/dev/null)
+  echo "  HTTP $CODE"
+  if [ "$CODE" = "000" ]; then
+    echo "错误：无法连接 api.github.com（网络不通）。请挂代理或换网络后重试。"
     exit 1
   fi
-  HDR=(-H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28")
 
   echo "== 查询 Release $TAG =="
-  REL=$(curl -sL "${HDR[@]}" "$API/tags/$TAG")
-  RID=$(echo "$REL" | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("id",""))
-except: print("")')
+  REL=$(curl -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "$API/tags/$TAG" 2>/dev/null)
+  RID=$(echo "$REL" | extract_id)
   if [ -z "$RID" ]; then
     echo "== 创建 Release $TAG =="
-    BODY=$(python3 -c 'import json,sys;print(json.dumps({"tag_name":sys.argv[1],"name":"NeoTV "+sys.argv[1],"body":sys.argv[2],"draft":False,"prerelease":False}))' "$TAG" "$CHANGELOG")
-    REL=$(curl -sL "${HDR[@]}" -X POST "$API" -d "$BODY")
-    RID=$(echo "$REL" | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("id",""))
-except: print("")')
-    if [ -z "$RID" ]; then
-      echo "创建失败：$REL"
-      exit 1
-    fi
+    BODY="{\"tag_name\":\"$TAG\",\"name\":\"NeoTV $TAG\",\"body\":\"$CHANGELOG_JSON\",\"draft\":false,\"prerelease\":false}"
+    REL=$(curl -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -X POST -d "$BODY" --max-time 30 "$API" 2>/dev/null)
+    RID=$(echo "$REL" | extract_id)
+    [ -n "$RID" ] || { echo "创建失败：$REL"; exit 1; }
     echo "Release 创建成功 id=$RID"
   else
-    echo "Release 已存在 id=$RID，继续上传 APK"
+    echo "Release 已存在 id=$RID"
   fi
 
   echo "== 上传 APK =="
   UP="https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=$APK"
-  RES=$(curl -sL "${HDR[@]}" -H "Content-Type: application/octet-stream" -X POST --data-binary "@$APK" "$UP")
-  URL=$(echo "$RES" | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("browser_download_url",""))
-except: print("")')
-  if [ -n "$URL" ]; then
-    echo "发布成功：$URL"
-  else
-    echo "上传失败（可能同名附件已存在）：$RES"
-    exit 1
-  fi
+  RES=$(curl -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/octet-stream" -X POST --data-binary "@$APK" --max-time 180 "$UP" 2>/dev/null)
+  URL=$(echo "$RES" | extract_url)
+  [ -n "$URL" ] || { echo "上传失败（可能同名附件已存在）：$RES"; exit 1; }
+  echo "发布成功：$URL"
 
 elif [ "$PLATFORM" = "gitee" ]; then
   REPO="YUN73R/NeoTV"
   API="https://gitee.com/api/v5/repos/$REPO/releases"
-  CRED=$(printf "protocol=https\nhost=gitee.com\n\n" | git credential fill 2>/dev/null || true)
-  TOKEN=$(echo "$CRED" | grep '^password=' | sed 's/^password=//')
-  if [ -z "$TOKEN" ]; then
-    echo "错误：未找到 Gitee 凭据"
-    exit 1
-  fi
+  TOKEN=$(get_token gitee.com)
+  [ -n "$TOKEN" ] || { echo "错误：未找到 Gitee 凭据"; exit 1; }
+  echo "已读取 Gitee 凭据"
 
   echo "== 查询 Release $TAG =="
-  REL=$(curl -sL "$API/tags/$TAG?access_token=$TOKEN")
-  RID=$(echo "$REL" | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("id",""))
-except: print("")')
+  REL=$(curl -sL --max-time 30 "$API/tags/$TAG?access_token=$TOKEN" 2>/dev/null)
+  RID=$(echo "$REL" | extract_id)
   if [ -z "$RID" ]; then
     echo "== 创建 Release $TAG =="
-    BODY=$(python3 -c 'import json,sys,urllib.parse;print("access_token="+urllib.parse.quote(sys.argv[1])+"&tag_name="+urllib.parse.quote(sys.argv[2])+"&name="+urllib.parse.quote("NeoTV "+sys.argv[2])+"&body="+urllib.parse.quote(sys.argv[3]))' "$TOKEN" "$TAG" "$CHANGELOG")
-    REL=$(curl -sL -X POST "$API" -d "$BODY")
-    RID=$(echo "$REL" | python3 -c 'import sys,json
-try: print(json.load(sys.stdin).get("id",""))
-except: print("")')
-    if [ -z "$RID" ]; then
-      echo "创建失败：$REL"
-      exit 1
-    fi
+    BODY="access_token=$TOKEN&tag_name=$TAG&name=NeoTV%20$TAG&body=$(printf '%s' "$CHANGELOG" | sed 's/ /%20/g')"
+    REL=$(curl -sL -X POST -d "$BODY" --max-time 30 "$API" 2>/dev/null)
+    RID=$(echo "$REL" | extract_id)
+    [ -n "$RID" ] || { echo "创建失败：$REL"; exit 1; }
     echo "Release 创建成功 id=$RID"
   fi
 
   echo "== 上传 APK =="
-  RES=$(curl -sL -F "access_token=$TOKEN" -F "file=@$APK" "https://gitee.com/api/v5/repos/$REPO/releases/$RID/attachments")
-  echo "$RES" | python3 -c 'import sys,json
-try:
-    d=json.load(sys.stdin); print("发布成功："+str(d.get("browser_download_url",d)))
-except Exception as e: print("上传结果："+sys.stdin.read())'
+  RES=$(curl -sL -F "access_token=$TOKEN" -F "file=@$APK" --max-time 180 "$API/$RID/attachments" 2>/dev/null)
+  URL=$(echo "$RES" | extract_url)
+  echo "发布结果：${URL:-$RES}"
 
 else
   echo "用法：$0 github|gitee"
@@ -118,4 +117,4 @@ else
 fi
 
 echo ""
-echo "提示：发布后把 version.json 的 apkUrl 改成上面的直链，提交推送即可。"
+echo "提示：发布后确认 version.json 的 apkUrl 指向该直链，再 git push 即可。"
