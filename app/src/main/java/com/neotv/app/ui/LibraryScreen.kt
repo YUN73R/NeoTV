@@ -82,6 +82,8 @@ fun LibraryScreen(
     val deleteRequester = remember { FocusRequester() }
     val cardRequesters = remember { mutableMapOf<String, FocusRequester>() }
 
+    // 首张卡片的初始焦点只请求一次：滚出视口再回到组合时不能再次抢焦点，否则上滑会突然跳回顶部
+    var initialFocusArmed by remember { mutableStateOf(true) }
     // 当前展开「删除」按钮的卡片 id
     var deleteTargetId by remember { mutableStateOf<String?>(null) }
     // 删除 / 取消删除后需要重新聚焦的卡片 id
@@ -175,7 +177,10 @@ fun LibraryScreen(
                         FocusableItem(
                             isFocusTarget = false,
                             leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
-                            onFocused = { topScroll.scrollToTop() },
+                            onFocused = {
+                                initialFocusArmed = false
+                                topScroll.scrollToTop()
+                            },
                             onUpKey = { topScroll.scrollToTop() },
                             requester = clearRequester,
                             onClick = onClear,
@@ -214,10 +219,13 @@ fun LibraryScreen(
                     val cardRequester = cardRequesters.getOrPut(item.id) { FocusRequester() }
                     Box(Modifier.fillMaxWidth()) {
                         FocusableItem(
-                            isFocusTarget = index == 0,
+                            isFocusTarget = initialFocusArmed && index == 0,
                             leftBoundary = true, rightBoundary = true,
                             upBoundary = index == 0, downBoundary = index == items.lastIndex,
-                            onFocused = { if (index == 0) topScroll.scrollToTop() },
+                            onFocused = {
+                                initialFocusArmed = false
+                                if (index == 0) topScroll.scrollToTop()
+                            },
                             // 第一张卡片上按上键：页面没回顶先回顶；已回顶则把焦点交给页头清空按钮
                             onUpKey = if (index == 0) ({
                                 if (!topScroll.isAtTop) topScroll.scrollToTop()

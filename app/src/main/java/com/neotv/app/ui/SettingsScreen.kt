@@ -115,6 +115,9 @@ fun SettingsScreen(
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty().ifBlank { "0.1.0" }
     }
+    // 初始/恢复目标焦点只请求一次：主题卡滚出视口再回到组合时不能再次抢焦点，
+    // 否则从下面往上翻（或鼠标滚轮上滑）会突然跳到最上面的主题卡并触发回顶。
+    var initialFocusArmed by remember { mutableStateOf(true) }
     // 关于我们 / 检查更新：弹层状态（留在页面内，返回键优先关弹层）
     var showAbout by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -280,14 +283,17 @@ fun SettingsScreen(
                                 row.forEachIndexed { colIndex, palette ->
                                     val selected = currentTheme == palette.id
                                     FocusableItem(
-                                        // 进入设置页默认焦点放在最上面的第一张主题卡，不再落到添加源按钮上
-                                        isFocusTarget = rowIndex == 0 && colIndex == 0,
+                                        // 仅在初次进入时作为默认焦点，获焦后立即解除，避免滚出再进入组合时抢焦点
+                                        isFocusTarget = initialFocusArmed && rowIndex == 0 && colIndex == 0,
                                         leftBoundary = colIndex == 0,
                                         rightBoundary = colIndex == row.lastIndex,
                                         upBoundary = rowIndex == 0,
                                         // 最后一行不能拦下键：下面还有添加按钮 / 表单项要能聚焦到
                                         downBoundary = false,
-                                        onFocused = { if (rowIndex == 0) topScroll.scrollToTop() },
+                                        onFocused = {
+                                            initialFocusArmed = false
+                                            if (rowIndex == 0) topScroll.scrollToTop()
+                                        },
                                         // 最顶行再按上键：页面没在顶部就滚回顶部（含页头）
                                         onUpKey = if (rowIndex == 0) ({ topScroll.scrollToTop() }) else null,
                                         onClick = { onThemeChange(palette.id) },
@@ -402,7 +408,7 @@ fun SettingsScreen(
                 FocusableItem(
                     isFocusTarget = false,
                     leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
-                    onFocused = {}, onClick = { showAdd = true },
+                    onFocused = { initialFocusArmed = false }, onClick = { showAdd = true },
                     shape = NovaDimens.ShapeAction, backgroundColor = Accent,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
                     focusScale = 1.02f,
@@ -431,7 +437,7 @@ fun SettingsScreen(
                         FocusableItem(
                             isFocusTarget = false,
                             leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
-                            onFocused = {}, onClick = { onRemoveSource(site.key) },
+                            onFocused = { initialFocusArmed = false }, onClick = { onRemoveSource(site.key) },
                             shape = NovaDimens.ShapeCard, backgroundColor = Surface,
                             focusedBackgroundColor = SurfaceLight,
                             focusColor = Color.White,
@@ -536,7 +542,7 @@ fun SettingsScreen(
                                 leftBoundary = col == 0,
                                 rightBoundary = col == pair.lastIndex,
                                 upBoundary = false, downBoundary = false,
-                                onFocused = {}, onClick = card.onClick,
+                                onFocused = { initialFocusArmed = false }, onClick = card.onClick,
                                 onLongClick = card.onLongClick,
                                 shape = NovaDimens.ShapeCard,
                                 backgroundColor = if (card.active) Accent else Surface,
@@ -578,7 +584,7 @@ fun SettingsScreen(
                     FocusableItem(
                         isFocusTarget = false,
                         leftBoundary = true, rightBoundary = false, upBoundary = false, downBoundary = false,
-                        onFocused = {}, onClick = { showM3u = true },
+                        onFocused = { initialFocusArmed = false }, onClick = { showM3u = true },
                         requester = m3uRequester,
                         shape = NovaDimens.ShapeAction, backgroundColor = Accent,
                         focusedBackgroundColor = Accent, focusColor = Color.White,
@@ -597,7 +603,7 @@ fun SettingsScreen(
                     FocusableItem(
                         isFocusTarget = false,
                         leftBoundary = false, rightBoundary = true, upBoundary = false, downBoundary = false,
-                        onFocused = {}, onClick = { if (!liveRefreshing) onRefreshLive() },
+                        onFocused = { initialFocusArmed = false }, onClick = { if (!liveRefreshing) onRefreshLive() },
                         shape = NovaDimens.ShapeAction, backgroundColor = Surface,
                         focusedBackgroundColor = Accent, focusColor = Color.White,
                         modifier = Modifier.height(NovaDimens.ActionHeight),
@@ -629,7 +635,7 @@ fun SettingsScreen(
                 FocusableItem(
                     isFocusTarget = false,
                     leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
-                    onFocused = {}, onClick = { checkForUpdates() },
+                    onFocused = { initialFocusArmed = false }, onClick = { checkForUpdates() },
                     requester = updateCardRequester,
                     shape = NovaDimens.ShapeCard, backgroundColor = Surface,
                     focusedBackgroundColor = SurfaceLight, focusColor = Color.White,
@@ -661,7 +667,7 @@ fun SettingsScreen(
                 FocusableItem(
                     isFocusTarget = false,
                     leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
-                    onFocused = {}, onClick = { showAbout = true },
+                    onFocused = { initialFocusArmed = false }, onClick = { showAbout = true },
                     requester = aboutCardRequester,
                     shape = NovaDimens.ShapeCard, backgroundColor = Surface,
                     focusedBackgroundColor = SurfaceLight, focusColor = Color.White,

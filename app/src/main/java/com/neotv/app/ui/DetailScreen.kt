@@ -1,9 +1,6 @@
 package com.neotv.app.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -265,11 +262,9 @@ fun DetailScreen(
 
             // ---- 播放源 ----
             item(key = "__sources__") {
-                Column(
-                    Modifier.animateContentSize(
-                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                    )
-                ) {
+                // 不用 animateContentSize：它会把内容裁切到 Column 边界，
+                // 靠左的焦点胶囊放大后被切掉左边；这里直接布局，溢出自然画进 Gutter。
+                Column {
                     val hint = when {
                         detail.loadingSources ->
                             "正在搜索片源 ${detail.queriedSources}/${detail.totalSources}"
@@ -338,11 +333,7 @@ fun DetailScreen(
 
             // ---- 选集 ----
             item(key = "__episodes__") {
-                Column(
-                    Modifier.animateContentSize(
-                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                    )
-                ) {
+                Column {
                     val episodeHint = when {
                         episodes.isNotEmpty() -> activeSource?.let { "${it.name} · 共 ${episodes.size} 集" }
                         detail.loadingSources -> "片源返回后显示"

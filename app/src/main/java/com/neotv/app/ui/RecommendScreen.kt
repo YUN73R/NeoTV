@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -596,10 +597,12 @@ private fun RecommendFilterRow(
         Box(Modifier.weight(1f)) {
         PaddedBringIntoView {
         LazyRow(
-            modifier = Modifier.fillMaxWidth(),
+            // 左右各留 4dp 内边距（再用 offset 抵消，视觉位置不变），给焦点放大留出溢出空间；
+            // 高度撑到 30dp，避免胶囊放大后上下被 LazyRow 自身边界裁掉。
+            modifier = Modifier.fillMaxWidth().height(30.dp).offset(x = (-4).dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            contentPadding = PaddingValues(end = 2.dp),
+            contentPadding = PaddingValues(horizontal = 4.dp),
         ) {
             itemsIndexed(options, key = { _, option -> "${keyPrefix}_${option.first}" }) { index, option ->
                 val value = option.first
