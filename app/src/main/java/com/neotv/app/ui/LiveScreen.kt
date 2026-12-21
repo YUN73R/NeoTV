@@ -67,6 +67,7 @@ import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.OnSurface
 import com.neotv.app.theme.TextSecondary
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -181,6 +182,25 @@ private fun LiveContent(
     val channelListState = rememberLazyListState()
     // 当前聚焦的分组（上下移动分组焦点时记录，右键跳到该分组的频道）
     var focusedGroup by remember { mutableStateOf("全部") }
+    // 面板内的焦点请求统一串行化：新请求会取消上一次未完成的定位，避免连按时互相抢焦点
+    val panelFocusJob = remember { arrayOfNulls<Job>(1) }
+
+    /**
+     * 等 requester 对应的列表项完成组合/挂载后再请求焦点。
+     * 分组切换 / 换台后频道列表会异步重组，旧的固定 delay 容易在节点还没挂上时请求失败
+     * （runCatching 把异常吞掉后焦点就会留在原处或丢失），这里改成逐帧重试。
+     */
+    suspend fun requestFocusWhenReady(requester: FocusRequester, maxFrames: Int = 10) {
+        repeat(maxFrames) {
+            withFrameNanos { }
+            if (runCatching { requester.requestFocus() }.isSuccess) return
+        }
+    }
+
+    fun launchPanelFocus(block: suspend () -> Unit) {
+        panelFocusJob[0]?.cancel()
+        panelFocusJob[0] = scope.launch { block() }
+    }
 
     // 播放一个频道：主地址失败自动切备用地址，全部失败进入无信号态
     fun startPlayback(ch: MediaItem) {
@@ -276,18 +296,19 @@ private fun LiveContent(
         exitHint = false
         if (channelsFor(selectedGroup).none { it.id == playingId }) selectedGroup = "全部"
         focusedGroup = selectedGroup
-        scope.launch {
-            delay(70)
-            val list = channelsFor(selectedGroup)
+        val group = selectedGroup
+        launchPanelFocus {
+            val list = channelsFor(group)
             val idx = list.indexOfFirst { it.id == playingId }.let { if (it < 0) 0 else it }
             runCatching { channelListState.scrollToItem(idx) }
             withFrameNanos { }
             runCatching { channelFollower.centerList(channelListState, idx) }
-            runCatching { currentChannelRequester.requestFocus() }
+            requestFocusWhenReady(currentChannelRequester)
         }
     }
 
     fun closeList() {
+        panelFocusJob[0]?.cancel()
         showList = false
         scope.launch {
             delay(200)
@@ -295,46 +316,41 @@ private fun LiveContent(
         }
     }
 
-    fun selectGroup(group: String) {
+    /**
+     * 进入某个分组的频道列表：
+     * - 分组切换了：先切 selectedGroup，等列表按新分组重组后滚到顶部，焦点给第一个频道；
+     * - 仍是当前分组：焦点回到正在播放的频道（若当前频道不在该分组，则仍给第一个频道）。
+     * 关键：切换分组时必须同步更新 selectedGroup，否则右侧列表还是旧分组的内容。
+     */
+    fun enterGroupChannels(group: String) {
         val groupChanged = group != selectedGroup
         selectedGroup = group
         focusedGroup = group
         val list = channelsFor(group)
-        val targetPresent = list.any { it.id == playingId }
-        scope.launch {
-            delay(70)
-            val idx = if (targetPresent) list.indexOfFirst { it.id == playingId } else 0
+        if (list.isEmpty()) return
+        val playIndex = list.indexOfFirst { it.id == playingId }
+        val useCurrent = !groupChanged && playIndex >= 0
+        val idx = if (useCurrent) playIndex else 0
+        val requester = if (useCurrent) currentChannelRequester else firstChannelRequester
+        launchPanelFocus {
+            if (groupChanged) withFrameNanos { }
             runCatching { channelListState.scrollToItem(idx) }
-            // 分组变了 → 第一个频道获焦；仍是当前分组 → 当前频道获焦（onFocused 会自动居中）
-            runCatching {
-                (if (groupChanged || !targetPresent) firstChannelRequester else currentChannelRequester).requestFocus()
-            }
+            requestFocusWhenReady(requester)
         }
     }
 
     /** 从频道列表按左键：把焦点交给「当前选中分组」，并滚动到可见 */
     fun focusCurrentGroup() {
-        scope.launch {
-            runCatching { groupListState.scrollToItem(groupNames.indexOf(selectedGroup).coerceAtLeast(0)) }
-            delay(50)
-            runCatching { currentGroupRequester.requestFocus() }
+        val index = groupNames.indexOf(selectedGroup).coerceAtLeast(0)
+        launchPanelFocus {
+            runCatching { groupListState.scrollToItem(index) }
+            requestFocusWhenReady(currentGroupRequester)
         }
     }
 
-    /** 从分组列表按右键：焦点给当前频道的项；若该分组不是选中分组则给第一个频道 */
+    /** 从分组列表按右键：进入当前高亮分组的频道列表（分组变了焦点给首频道） */
     fun focusGroupChannels() {
-        val list = channelsFor(focusedGroup)
-        if (list.isEmpty()) return
-        val targetPresent = focusedGroup == selectedGroup && list.any { it.id == playingId }
-        val idx = if (targetPresent) list.indexOfFirst { it.id == playingId } else 0
-        scope.launch {
-            delay(50)
-            // 先滚动到目标附近，requestFocus 后 onFocused 的居中跟随会精确定位
-            runCatching { channelListState.scrollToItem(idx) }
-            runCatching {
-                (if (targetPresent) currentChannelRequester else firstChannelRequester).requestFocus()
-            }
-        }
+        enterGroupChannels(focusedGroup)
     }
 
     fun chooseChannel(item: MediaItem) {
@@ -342,9 +358,9 @@ private fun LiveContent(
         targetId = item.id
         playingId = item.id
         playbackTick++ // 重选当前频道也可重试播放
-        scope.launch {
-            delay(70)
-            runCatching { currentChannelRequester.requestFocus() }
+        launchPanelFocus {
+            // 选中项高亮与 currentChannelRequester 会在重组后移到新频道项上
+            requestFocusWhenReady(currentChannelRequester)
         }
     }
 
@@ -570,7 +586,7 @@ private fun LiveContent(
                                     focusedGroup = group
                                     groupFollower.centerList(groupListState, index)
                                 },
-                                onClick = { if (showList) selectGroup(group) },
+                                onClick = { if (showList) enterGroupChannels(group) },
                                 requester = req,
                                 shape = NovaDimens.ShapeControl,
                                 backgroundColor = if (selected) Accent else Color.Transparent,
