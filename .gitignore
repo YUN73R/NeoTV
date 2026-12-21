@@ -3,6 +3,8 @@
 .kotlin/
 build/
 */build/
+build2/
+*/build2/
 captures/
 .externalNativeBuild/
 .cxx/
