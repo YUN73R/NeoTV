@@ -102,9 +102,13 @@ object AppConfig {
         DoubanTab("纪录片", "tv", "tv", "tv_documentary"),
     )
 
+    // ---- 开源仓库（GitHub 源 + Gitee 同步镜像）----
+    const val REPO_OWNER = "YUN73R"
+    const val REPO_NAME = "NeoTV"
+
     /**
      * App 内自更新的版本清单地址（用户不可见，内置在 App 里）。
      * 项目根目录的 version.json 和 app-release.apk 已上传到 Gitee 仓库 main 分支。
      */
-    const val UPDATE_INFO_URL = "https://gitee.com/YUN73R/NeoTV/raw/main/version.json"
+    const val UPDATE_INFO_URL = "https://gitee.com/$REPO_OWNER/$REPO_NAME/raw/main/version.json"
 }

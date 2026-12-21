@@ -1122,12 +1122,12 @@ private fun AboutUsDialog(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("GitHub", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(8.dp))
-                            Text("[YUN73R/neotv]", color = TextSecondary, fontSize = 12.5.sp)
+                            Text("[${AppConfig.REPO_OWNER}/${AppConfig.REPO_NAME}]", color = TextSecondary, fontSize = 12.5.sp)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Gitee", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(8.dp))
-                            Text("[YUN73R/neotv]", color = TextSecondary, fontSize = 12.5.sp)
+                            Text("[${AppConfig.REPO_OWNER}/${AppConfig.REPO_NAME}]", color = TextSecondary, fontSize = 12.5.sp)
                         }
                     }
                 }
