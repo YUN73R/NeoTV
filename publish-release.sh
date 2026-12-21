@@ -52,7 +52,9 @@ get_token() {
 
 # 从一个 JSON 里提取 id 字段（第一个 "id": 数字）
 extract_id() {
-  sed -n 's/.*"id"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1
+  # 取 JSON 中第一个 "id": 数字（顶层 id）。不能用 .* 贪婪匹配，
+  # 否则会匹配到 author.id（Gitee 响应里 author.id 在后面，贪婪 sed 会取到它）。
+  grep -o '"id"[[:space:]]*:[[:space:]]*[0-9][0-9]*' | head -1 | grep -o '[0-9][0-9]*$'
 }
 # 提取 browser_download_url
 extract_url() {
