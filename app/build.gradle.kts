@@ -12,12 +12,15 @@ kotlin {
     }
 }
 
+// 使用独立构建目录，避免旧 build 产物被占用时无法清理
+layout.buildDirectory = file("build2")
+
 android {
-    namespace = "com.neotv.demo"
+    namespace = "com.neotv.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.neotv.demo"
+        applicationId = "com.neotv.app"
         minSdk = 24
         targetSdk = 35
         versionCode = 1
@@ -54,6 +57,15 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // 产物带版本号，避免与旧文件名冲突（Windows 文件锁 / 多版本共存）
+            applicationVariants.all {
+                if (buildType.name == "release") {
+                    outputs.all {
+                        (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl)
+                            .outputFileName = "neotv-${versionName}-${versionCode}.apk"
+                    }
+                }
+            }
         }
     }
 

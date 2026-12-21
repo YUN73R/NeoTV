@@ -90,7 +90,7 @@ NeoTV/
 │   ├── build.gradle.kts               # 模块配置、依赖、版本号
 │   └── src/main/
 │       ├── AndroidManifest.xml        # TV / 普通桌面启动入口、网络权限
-│       ├── java/com/neotv/demo/
+│       ├── java/com/neotv/app/
 │       │   ├── MainActivity.kt        # 入口 Activity、开屏与全局按键分发
 │       │   ├── config/
 │       │   │   └── AppConfig.kt       # 豆瓣接口、内置播放源、直播预设源、更新地址、代理

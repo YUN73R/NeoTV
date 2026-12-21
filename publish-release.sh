@@ -10,8 +10,10 @@ echo "=== publish-release 启动 ==="
 cd "$(dirname "$0")" || exit 1
 
 PLATFORM="${1:-github}"
-APK="app/build/outputs/apk/release/app-release.apk"
-APK_NAME=$(basename "$APK")
+# 自动找 release APK：新命名(neotv-x.y.z-code.apk) 优先，兼容旧 app-release.apk
+APK=$(ls app/build*/outputs/apk/release/neotv-*.apk 2>/dev/null | head -1)
+[ -z "$APK" ] && APK=$(ls app/build*/outputs/apk/release/app-release.apk 2>/dev/null | head -1)
+APK_NAME="app-release.apk"   # 附件名固定，与 version.json 的 apkUrl 末尾一致
 VFILE="version.json"
 
 # 环境自检

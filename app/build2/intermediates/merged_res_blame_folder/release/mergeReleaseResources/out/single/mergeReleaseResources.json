@@ -1,0 +1,78 @@
+[
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_settings.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_settings.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/xml_file_paths.xml.flat",
+        "source": "com.neotv.app-main-49:/xml/file_paths.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_search.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_search.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable-nodpi_player_brand.png.flat",
+        "source": "com.neotv.app-main-49:/drawable-nodpi/player_brand.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/mipmap-hdpi_ic_launcher.png.flat",
+        "source": "com.neotv.app-main-49:/mipmap-hdpi/ic_launcher.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_history.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_history.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/mipmap-xxhdpi_ic_launcher.png.flat",
+        "source": "com.neotv.app-main-49:/mipmap-xxhdpi/ic_launcher.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/mipmap-xxxhdpi_ic_launcher.png.flat",
+        "source": "com.neotv.app-main-49:/mipmap-xxxhdpi/ic_launcher.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_live.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_live.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable-nodpi_splash_start.png.flat",
+        "source": "com.neotv.app-main-49:/drawable-nodpi/splash_start.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable-xhdpi_banner.png.flat",
+        "source": "com.neotv.app-main-49:/drawable-xhdpi/banner.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_favorite.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_favorite.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/mipmap-mdpi_ic_launcher.png.flat",
+        "source": "com.neotv.app-main-49:/mipmap-mdpi/ic_launcher.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/mipmap-xhdpi_ic_launcher.png.flat",
+        "source": "com.neotv.app-main-49:/mipmap-xhdpi/ic_launcher.png"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_recommend.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_recommend.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_play.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_play.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_pause.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_pause.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_replay.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_replay.xml"
+    },
+    {
+        "merged": "com.neotv.app-release-48:/drawable_ic_splash_transparent.xml.flat",
+        "source": "com.neotv.app-main-49:/drawable/ic_splash_transparent.xml"
+    }
+]
