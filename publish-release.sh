@@ -94,9 +94,12 @@ if [ "$PLATFORM" = "github" ]; then
 
   echo "== 删除同名旧附件 =="
   ASSETS=$($CURL -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "$API/$RID/assets" 2>/dev/null)
-  echo "$ASSETS" | grep -o '"id":[0-9]*,"name":"[^"]*"' | while IFS= read -r line; do
-    aid=$(echo "$line" | grep -o '"id":[0-9]*' | grep -o '[0-9]*')
-    aname=$(echo "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+  # GitHub 返回的是多行格式化 JSON，id 与 name 之间还夹着 node_id 等字段；
+  # 先去掉换行与多余空格，再按「id → node_id → name」的固定顺序成对提取。
+  echo "$ASSETS" | tr -d '\r\n' | sed 's/[[:space:]]\{1,\}/ /g' \
+    | grep -o '"id": [0-9]*, "node_id": "[^"]*", "name": "[^"]*"' | while IFS= read -r line; do
+    aid=$(echo "$line" | sed -n 's/.*"id": \([0-9]*\).*/\1/p')
+    aname=$(echo "$line" | sed -n 's/.*"name": "\([^"]*\)".*/\1/p')
     if [ "$aname" = "$APK_NAME" ]; then
       $CURL -sL -X DELETE -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "$API/assets/$aid" >/dev/null 2>&1
       echo "  已删旧附件 $aid"
