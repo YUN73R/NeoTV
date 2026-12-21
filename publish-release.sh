@@ -21,6 +21,13 @@ done
 [ -f "$APK" ] || { echo "错误：找不到 $APK"; exit 1; }
 [ -f "$VFILE" ] || { echo "错误：找不到 $VFILE"; exit 1; }
 
+# Windows schannel 版 curl 在代理 MITM 证书下会报 CRYPT_E_NO_REVOCATION_CHECK，
+# 需要 --ssl-no-revoke 跳过吊销检查；其他平台 curl 不支持该参数，这里探测后决定。
+CURL="curl"
+if curl --help all 2>/dev/null | grep -q -- '--ssl-no-revoke'; then
+  CURL="curl --ssl-no-revoke"
+fi
+
 # 用 sed 从 version.json 提取字段（简单 JSON，逐行取值）
 json_str() {
   # $1=key，返回其字符串值
@@ -60,7 +67,7 @@ if [ "$PLATFORM" = "github" ]; then
   echo "已读取 GitHub 凭据（长度 ${#TOKEN}）"
 
   echo "== 连通性测试 api.github.com =="
-  CODE=$(curl -sL -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $TOKEN" --max-time 15 "$API" 2>/dev/null)
+  CODE=$($CURL -sL -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $TOKEN" --max-time 15 "$API" 2>/dev/null)
   echo "  HTTP $CODE"
   if [ "$CODE" = "000" ]; then
     echo "错误：无法连接 api.github.com（网络不通）。请挂代理或换网络后重试。"
@@ -68,12 +75,12 @@ if [ "$PLATFORM" = "github" ]; then
   fi
 
   echo "== 查询 Release $TAG =="
-  REL=$(curl -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "$API/tags/$TAG" 2>/dev/null)
+  REL=$($CURL -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "$API/tags/$TAG" 2>/dev/null)
   RID=$(echo "$REL" | extract_id)
   if [ -z "$RID" ]; then
     echo "== 创建 Release $TAG =="
     BODY="{\"tag_name\":\"$TAG\",\"name\":\"NeoTV $TAG\",\"body\":\"$CHANGELOG_JSON\",\"draft\":false,\"prerelease\":false}"
-    REL=$(curl -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -X POST -d "$BODY" --max-time 30 "$API" 2>/dev/null)
+    REL=$($CURL -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -X POST -d "$BODY" --max-time 30 "$API" 2>/dev/null)
     RID=$(echo "$REL" | extract_id)
     [ -n "$RID" ] || { echo "创建失败：$REL"; exit 1; }
     echo "Release 创建成功 id=$RID"
@@ -83,7 +90,7 @@ if [ "$PLATFORM" = "github" ]; then
 
   echo "== 上传 APK =="
   UP="https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=$APK_NAME"
-  RES=$(curl -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/octet-stream" -X POST --data-binary "@$APK" --max-time 180 "$UP" 2>/dev/null)
+  RES=$($CURL -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/octet-stream" -X POST --data-binary "@$APK" --max-time 180 "$UP" 2>/dev/null)
   URL=$(echo "$RES" | extract_url)
   [ -n "$URL" ] || { echo "上传失败（可能同名附件已存在）：$RES"; exit 1; }
   echo "发布成功：$URL"
@@ -96,19 +103,19 @@ elif [ "$PLATFORM" = "gitee" ]; then
   echo "已读取 Gitee 凭据"
 
   echo "== 查询 Release $TAG =="
-  REL=$(curl -sL --max-time 30 "$API/tags/$TAG?access_token=$TOKEN" 2>/dev/null)
+  REL=$($CURL -sL --max-time 30 "$API/tags/$TAG?access_token=$TOKEN" 2>/dev/null)
   RID=$(echo "$REL" | extract_id)
   if [ -z "$RID" ]; then
     echo "== 创建 Release $TAG =="
     BODY="access_token=$TOKEN&tag_name=$TAG&name=NeoTV%20$TAG&body=$(printf '%s' "$CHANGELOG" | sed 's/ /%20/g')"
-    REL=$(curl -sL -X POST -d "$BODY" --max-time 30 "$API" 2>/dev/null)
+    REL=$($CURL -sL -X POST -d "$BODY" --max-time 30 "$API" 2>/dev/null)
     RID=$(echo "$REL" | extract_id)
     [ -n "$RID" ] || { echo "创建失败：$REL"; exit 1; }
     echo "Release 创建成功 id=$RID"
   fi
 
   echo "== 上传 APK =="
-  RES=$(curl -sL -F "access_token=$TOKEN" -F "file=@$APK" --max-time 180 "$API/$RID/attachments" 2>/dev/null)
+  RES=$($CURL -sL -F "access_token=$TOKEN" -F "file=@$APK" --max-time 180 "$API/$RID/attachments" 2>/dev/null)
   URL=$(echo "$RES" | extract_url)
   echo "发布结果：${URL:-$RES}"
 
