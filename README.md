@@ -51,14 +51,18 @@ NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用�
 - 删除确认后不会误触进入相邻卡片详情页。
 
 ### 电视直播
-- 内置公开测试直播频道，支持自定义 m3u / m3u8 直播源地址。
-- 设置页修改 m3u 地址以弹窗填写，留空保存可恢复默认测试频道。
+- **多直播源管理**：内置「IPTV」（公开源）与「动态源」（宝盒直播聚合）两个预设源，另可添加任意自定义 m3u / m3u8 / TVBox txt 源。
+- 源列表一行两个卡片，点选即切换频道列表，切换后进直播页就是新源频道并从第一个频道开始；自定义源长按确认键删除，预设源不可删。
+- 支持 m3u/m3u8（`#EXTINF` + `group-title`）与 TVBox txt（`频道名,地址` + `#genre#`）两种订阅格式，同名频道自动合并为多线路备用地址。
+- 频道面板：左侧分组、右侧频道，焦点项始终保持居中；频道按左键回到当前分组、分组按右键回到当前频道、切换分组后第一个频道获焦。
+- 播放器支持 https→http 跨协议 302 重定向（虎牙等直播流），无需浏览器即可播放。
 
 ### 设置
 - **6 套主题配色**：主色 / 辅助色 / 背景统一由主题系统管理，切换后立即生效并本地保存。
-- **播放源管理**：展示 19 个内置聚合源；支持添加自定义 CMS 播放源；favicon 式小色板预览当前主题。
-- **直播 m3u 地址**配置。
-- **关于**：检查更新（查询 GitHub Releases）、关于我们、版本信息与免责声明弹窗。
+- **播放源管理**：展示 19 个内置聚合源；支持添加自定义 CMS 播放源。
+- **直播源管理**：多源列表（内置 + 自定义），添加时填写「名称 + 地址」，点选切换、长按删除。
+- **检查更新**：从内置地址读取 `version.json`，发现新版本后在 App 内下载 APK 并调起安装，全程不打开浏览器（详见下方「发布与更新」）。
+- **关于**：版本信息与免责声明弹窗。
 - 所有文本输入均使用弹窗 / 明确输入态，列表滚动时不会误触键盘。
 
 ### 焦点与遥控器
@@ -89,14 +93,15 @@ NeoTV/
 │       ├── java/com/neotv/demo/
 │       │   ├── MainActivity.kt        # 入口 Activity、开屏与全局按键分发
 │       │   ├── config/
-│       │   │   └── AppConfig.kt       # 豆瓣接口、内置 19 个播放源、代理、测试流
+│       │   │   └── AppConfig.kt       # 豆瓣接口、内置播放源、直播预设源、更新地址、代理
 │       │   ├── data/
-│       │   │   ├── AppStore.kt        # 本地偏好、主题、收藏、历史、自定义源
+│       │   │   ├── AppStore.kt        # 本地偏好、主题、收藏、历史、自定义源、直播源
 │       │   │   ├── DoubanApi.kt       # 豆瓣 rexxar 接口
 │       │   │   ├── RecommendPager.kt  # 推荐分页（突破 500 条限制）
 │       │   │   ├── MediaRepository.kt # 影视详情 / 搜索
 │       │   │   ├── PlaySourceRepository.kt # 多源并发检索与解析
-│       │   │   └── LiveRepository.kt  # 直播频道 / m3u 解析
+│       │   │   ├── LiveRepository.kt  # 直播频道 / m3u + TVBox txt 解析
+│       │   │   └── UpdateManager.kt   # App 内自更新：读 version.json、下载 APK、调起安装
 │       │   ├── focus/                 # 焦点边界状态与焦点记忆
 │       │   ├── model/                 # 影视、推荐、观看记录数据模型
 │       │   ├── player/
@@ -116,9 +121,12 @@ NeoTV/
 │       │       └── TvScroll.kt        # 电视焦点滚动、回顶工具
 │       └── res/                       # 图标、启动图、Banner、颜色与主题
 ├── gradle/wrapper/                    # Gradle Wrapper
-├── build.gradle.kts
+├── build.gradle.kts                   # 全局构建配置
 ├── settings.gradle.kts
 ├── gradle.properties
+├── version.json                       # 版本清单（发布更新时改这里，见「发布与更新」）
+├── publish-release.sh                 # 一键发布脚本（Git Bash 运行，需能访问平台 API）
+├── app/neotv-release.jks              # 正式版签名密钥（请勿外传）
 ├── LICENSE
 └── README.md
 ```
@@ -171,7 +179,9 @@ Windows / Linux / macOS：
 app/build/outputs/apk/release/app-release.apk
 ```
 
-> 说明：当前项目未配置正式签名，执行 `assembleRelease` 默认会生成未签名包 `app/build/outputs/apk/release/app-release-unsigned.apk`；使用 Android Studio 或 `signingConfigs` 配置正式签名后，产物即为 `app-release.apk`。未签名包需要先签名才能安装到设备。
+> 说明：项目已在 `app/build.gradle.kts` 配置正式签名（`app/neotv-release.jks`，别名 `neotv`），因此 `assembleRelease` 直接产出**已签名可安装**的 `app-release.apk`。若构建时报 lint 依赖缺失（离线环境），构建配置中已关闭 release 的 lintVital 检查。
+>
+> **请妥善保管 `neotv-release.jks`**：以后每次更新都必须用同一个密钥签名，否则用户安装新版会因签名不一致而失败（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
 
 ### 4. 安装到设备
 
@@ -210,14 +220,110 @@ adb -s <设备序列号> install -r app/build/outputs/apk/release/app-release.ap
 - `list[].vod_play_url` 使用 `$$$` 分隔线路、`#` 分隔集数、`$` 分隔「集名,播放地址」；
 - 查询时会与内置 19 个聚合源并发搜索，支持直连与代理双通道，谁先返回可用线路即采用。
 
-### 直播 m3u 地址
+### 直播源
 
-在「设置 → 直播 m3u 地址 → 设置 / 修改 m3u 地址」中填写完整 m3u / m3u8 订阅地址并保存。留空保存则恢复使用内置公开测试频道。
+在「设置 → 直播源」中管理，一行两个卡片：
 
-### 版本号与检查更新
+- **内置源**：`IPTV`（公开直播源）、`动态源`（宝盒直播聚合），点选即切换，不可删除；
+- **添加自定义源**：点「+ 添加直播源」，填写**名称**和完整地址（m3u / m3u8 / TVBox txt 均可），保存后自动加入列表并切到该源；
+- **删除自定义源**：聚焦该源卡片，长按确认键；
+- 每次换源后进直播页即显示新源频道，并从第一个频道开始播放。
 
-- 当前版本在 `app/build.gradle.kts` 的 `versionName` / `versionCode` 中维护。
-- 「设置 → 关于 → 检查更新」会请求 GitHub 仓库 `YUN73R/neotv` 的最新 Release 并比较版本号；如需指向自己的仓库，请修改 `SettingsScreen.kt` 中的 `fetchLatestRelease()` 地址。
+### 版本号
+
+- 当前版本在 `app/build.gradle.kts` 的 `versionCode` / `versionName` 中维护；
+- 更新检查逻辑见下方「发布与更新」。
+
+## 🚀 发布与更新
+
+### 更新机制总览
+
+App 的「检查更新」是**内置地址、对用户不可见**的，用户只需点「设置 → 检查更新」。整体链路：
+
+```text
+App 内置 UPDATE_INFO_URL（version.json 直链）
+        │
+        ├─ 读取 version.json → 比较 versionCode
+        │     ├─ 有新版：弹窗显示更新说明 + 「立即更新」
+        │     └─ 无新版：提示已是最新版本
+        │
+        └─ 点「立即更新」→ 下载 apkUrl 指定的 APK → 调起系统安装器
+```
+
+- **版本清单地址**：`AppConfig.UPDATE_INFO_URL`，内置常量，用户看不到也不用填。
+- **版本清单文件**：项目根目录 `version.json`，需上传到清单地址指向的位置。
+- **APK**：上传到 Releases 附件（`version.json` 的 `apkUrl` 指向该附件直链）。
+
+### version.json 格式
+
+```json
+{
+  "versionCode": 2,
+  "versionName": "1.0.0",
+  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.0.0/app-release.apk",
+  "changelog": "1. 本次更新内容\n2. 另一条更新内容"
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `versionCode` | 整数，**必须大于**当前 APK 的 `versionCode`（`app/build.gradle.kts` 里）才会提示更新 |
+| `versionName` | 展示给用户的版本号，如 `1.0.0` |
+| `apkUrl` | APK 直链；写完整 http(s) URL 直接用，写相对文件名则相对 version.json 所在目录解析 |
+| `changelog` | 更新说明，弹窗里展示，用 `\n` 换行 |
+
+### 当前仓库的配置（GitHub 源 + Gitee 镜像）
+
+- **GitHub** `YUN73R/NeoTV` 是**源仓库**，维护代码、`version.json`；
+- **Gitee** `YUN73R/NeoTV` 是 GitHub 的**同步镜像**（会自动同步，不用单独维护）；
+- App 内置更新地址：`https://gitee.com/YUN73R/NeoTV/raw/main/version.json`（Gitee 国内可达）；
+- APK 放在 **Gitee Releases 附件**（标签 `v1.0.0`，文件名 `app-release.apk`）。
+
+> **为什么 APK 放 Releases 而不是仓库根目录？**
+> Gitee 免费版对 raw 直链的大文件（APK 约 12MB）会返回 `403 large file require login`，匿名下载不了；Release 附件直链可以免登录下载。所以 `version.json`（小文件）走 raw，APK 走 Release 附件。
+
+### 发一个新版本的完整流程
+
+1. **改版本号**：`app/build.gradle.kts` 里递增 `versionCode`、`versionName`。
+2. **改版本清单**：项目根目录 `version.json`，递增 `versionCode`（要比上面 APK 的大）、改 `versionName`、`apkUrl`（指向新 Release 附件）、更新 `changelog`。
+3. **打正式包**：
+   ```bash
+   ./gradlew assembleRelease
+   ```
+   产物：`app/build/outputs/apk/release/app-release.apk`（已签名）。
+4. **上传 APK 到 Gitee Releases**：在 Gitee 仓库网页创建/编辑 Release：
+   - 标签与你 `apkUrl` 里写的一致（当前是 `v1.0.0`）；
+   - 附件上传 `app/build/outputs/apk/release/app-release.apk`，文件名保持 `app-release.apk`。
+5. **推送 version.json**：
+   ```bash
+   git add version.json && git commit -m "release: vX.Y.Z" && git push
+   ```
+   Gitee 镜像会自动同步，稍等片刻 `https://gitee.com/YUN73R/NeoTV/raw/main/version.json` 即更新。
+6. **验证**：装旧版点「检查更新」，应弹新版提示 → 下载 → 安装。
+
+### 一键发布脚本（可选）
+
+`publish-release.sh` 可用 Git Bash 一键创建 Release 并上传 APK，无需浏览器手动传：
+
+```bash
+# Git Bash 里执行（不是 PowerShell）
+bash publish-release.sh github    # 发布到 GitHub Releases
+bash publish-release.sh gitee     # 发布到 Gitee Releases
+```
+
+- 版本号、tag（`v<versionName>`）、更新说明都从 `version.json` 读取；
+- token 从 git 凭据读取（能 `git push` 就说明凭据有效），无需手填；
+- APK 从 `app/build/outputs/apk/release/app-release.apk` 读取；
+- 需能访问对应平台 API（`api.github.com` / `gitee.com/api/v5`）；网络不通时脚本会明确提示，不会静默失败。
+
+> Windows 上 `.sh` 脚本要用 **Git Bash** 运行；在 PowerShell 里直接 `.\publish-release.sh` 会弹出「选择应用打开」对话框。
+
+### 换成自己的更新地址
+
+1. 把 `version.json` 和 APK 放到自己的公开仓库 / 服务器；
+2. 改 `AppConfig.UPDATE_INFO_URL` 为 `version.json` 的直链；
+3. 改 `version.json` 的 `apkUrl` 为 APK 直链；
+4. 重新打包正式版。
 
 ## 🎨 交互与开发约定
 

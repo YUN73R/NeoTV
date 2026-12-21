@@ -10,7 +10,8 @@ echo "=== publish-release 启动 ==="
 cd "$(dirname "$0")" || exit 1
 
 PLATFORM="${1:-github}"
-APK="app-release.apk"
+APK="app/build/outputs/apk/release/app-release.apk"
+APK_NAME=$(basename "$APK")
 VFILE="version.json"
 
 # 环境自检
@@ -81,7 +82,7 @@ if [ "$PLATFORM" = "github" ]; then
   fi
 
   echo "== 上传 APK =="
-  UP="https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=$APK"
+  UP="https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=$APK_NAME"
   RES=$(curl -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/octet-stream" -X POST --data-binary "@$APK" --max-time 180 "$UP" 2>/dev/null)
   URL=$(echo "$RES" | extract_url)
   [ -n "$URL" ] || { echo "上传失败（可能同名附件已存在）：$RES"; exit 1; }
