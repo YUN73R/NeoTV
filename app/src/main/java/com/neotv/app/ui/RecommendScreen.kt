@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -283,14 +284,19 @@ fun RecommendScreen(
         if (shouldLoadMore) loadMore()
     }
 
-    val skeletonPulse by rememberInfiniteTransition(label = "recSkeleton").animateFloat(
-        initialValue = 0.34f,
-        targetValue = 0.62f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(820), repeatMode = RepeatMode.Reverse,
-        ),
-        label = "recSkeletonAlpha",
-    )
+    // 骨架呼吸动画只在加载时创建：加载完成后动画随组合销毁，不再空转占用每帧回调。
+    // 返回 State 而不是解包后的值：骨架格子在 graphicsLayer 绘制阶段读取 alpha，
+    // 动画每帧只更新图层透明度，不触发列表/页面重组。
+    val skeletonPulse = if (state.loading) {
+        rememberInfiniteTransition(label = "recSkeleton").animateFloat(
+            initialValue = 0.34f,
+            targetValue = 0.62f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(820), repeatMode = RepeatMode.Reverse,
+            ),
+            label = "recSkeletonAlpha",
+        )
+    } else null
 
     val filters = state.meta.filtersOf(state.categoryId)
     val types = filters.types.ifEmpty { listOf("全部") }
@@ -353,8 +359,9 @@ fun RecommendScreen(
                         items(count = 15, key = { "rec_sk_$it" }) {
                             Box(
                                 Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                                    .graphicsLayer { alpha = skeletonPulse?.value ?: 0.45f }
                                     .clip(NovaDimens.ShapePoster)
-                                    .background(Surface.copy(alpha = skeletonPulse))
+                                    .background(Surface)
                             )
                         }
                     }

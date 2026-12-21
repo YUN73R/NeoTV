@@ -50,8 +50,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RadialGradientShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -631,11 +635,18 @@ private fun HeroBanner(
 /** 单张轮播剧照卡：底图 + 暗角渐变 + 口碑/评分徽标 + 标题元信息 + 播放圆钮 */
 @Composable
 private fun HeroCard(item: MediaItem, active: Boolean) {
+    val context = LocalContext.current
+    // 记住图片请求：避免每次重组都重新 new ImageRequest.Builder（会反复做 header 校验与缓存 key 计算）
+    val imageRequest = remember(context, item.posterUrl) {
+        ImageRequest.Builder(context).data(item.posterUrl)
+            .addHeader("Referer", AppConfig.DOUBAN_REFERER)
+            .addHeader("User-Agent", AppConfig.UA)
+            .crossfade(false)
+            .build()
+    }
     Box(Modifier.fillMaxSize()) {
         AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(item.posterUrl)
-                .addHeader("Referer", AppConfig.DOUBAN_REFERER)
-                .addHeader("User-Agent", AppConfig.UA).build(),
+            model = imageRequest,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
@@ -753,18 +764,7 @@ private fun ContentRow(
     val rowState = rememberLazyListState()
     val rowFollower = rememberFocusCentering()
 
-    // 当前行内聚焦卡的 index：仅变化时把整行滚到让该卡居中，
-    // 绝不瞬时跳（系统默认 bringIntoView 已被 ManualBringIntoView 关掉）
-    var focusedIndex by remember { mutableIntStateOf(-1) }
-
     fun cardKey(index: Int): String = "card_${title}_${items[index].id}"
-
-    LaunchedEffect(focusedIndex) {
-        val index = focusedIndex
-        if (index < 0) return@LaunchedEffect
-        // 单次按动带缓动；按住左右连发时瞬时紧跟焦点，避免动画反复重启卡顿
-        rowFollower.centerList(rowState, index)
-    }
 
     // 返回首页恢复现场：目标卡不在首屏组合内时先平滑滚过去，
     // 卡片组合后 FocusableItem 自己会请求焦点，再触发上面的居中滚动
@@ -826,7 +826,9 @@ private fun ContentRow(
                     isLast = index == items.lastIndex,
                     onFocused = {
                         if (pendingFocusKey == key) onClearPendingFocus()
-                        focusedIndex = index
+                        // 直接驱动居中跟随，不再写局部 state 触发整行重组：
+                        // 左右换卡每按一次只做滚动计算，不重组这一行所有卡片
+                        rowFollower.centerList(rowState, index)
                         onFocusChanged(key)
                     },
                     onClick = { onItemClick(item) },
@@ -887,19 +889,23 @@ fun PosterCard(
                 )
             )
             // 左下角主题色柔光：从卡片左下角向中心淡出，与右上角评分角标呼应
+            // ShaderBrush 内部按卡片尺寸缓存 shader，绘制时不再每帧重新创建径向渐变
+            val glowBrush = remember(Accent, AccentEnd) {
+                object : ShaderBrush() {
+                    override fun createShader(size: Size): Shader = RadialGradientShader(
+                        center = Offset(0f, size.height),
+                        radius = size.width * 0.95f,
+                        colors = listOf(
+                            Accent.copy(alpha = 0.34f),
+                            AccentEnd.copy(alpha = 0.14f),
+                            Color.Transparent,
+                        ),
+                    )
+                }
+            }
             Box(
                 Modifier.fillMaxSize().drawBehind {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Accent.copy(alpha = 0.34f),
-                                AccentEnd.copy(alpha = 0.14f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(0f, size.height),
-                            radius = size.width * 0.95f,
-                        )
-                    )
+                    drawRect(brush = glowBrush)
                 }
             )
             Column(
@@ -1015,10 +1021,16 @@ fun Poster(url: String, contentScale: ContentScale) {
             Text("无封面", color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
     } else {
-        AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(url)
+        val context = LocalContext.current
+        val imageRequest = remember(context, url) {
+            ImageRequest.Builder(context).data(url)
                 .addHeader("Referer", AppConfig.DOUBAN_REFERER)
-                .addHeader("User-Agent", AppConfig.UA).build(),
+                .addHeader("User-Agent", AppConfig.UA)
+                .crossfade(false)
+                .build()
+        }
+        AsyncImage(
+            model = imageRequest,
             contentDescription = null, contentScale = contentScale,
             modifier = Modifier.fillMaxSize(),
         )

@@ -41,6 +41,7 @@ import com.neotv.app.model.Episode
 import com.neotv.app.model.MediaDetail
 import com.neotv.app.model.MediaItem
 import com.neotv.app.model.MediaRow
+import com.neotv.app.theme.Background
 import com.neotv.app.theme.NovaTheme
 import com.neotv.app.theme.TvFocus
 import kotlinx.coroutines.Job
@@ -231,18 +232,20 @@ fun NeoTVApp(
             .map { it.title }.filter { it.isNotBlank() }.distinct().take(10)
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // 根容器铺主题底色：转场时页面滑入/淡出露出的缝隙显示的是深色主题底，
+    // 而不是 Activity 的 windowBackground（开屏品牌紫），避免切页闪紫边
+    Box(modifier = modifier.fillMaxSize().background(Background)) {
     AnimatedContent(
         targetState = route,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
             val forward = targetState.depth() > initialState.depth()
             val enter = slideInHorizontally(
-                animationSpec = tween(320, easing = TvFocus.SCROLL_EASING)
-            ) { full -> if (forward) full / 9 else -full / 9 } + fadeIn(tween(220))
+                animationSpec = tween(280, easing = TvFocus.SCROLL_EASING)
+            ) { full -> if (forward) full / 9 else -full / 9 } + fadeIn(tween(200))
             val exit = slideOutHorizontally(
-                animationSpec = tween(320, easing = TvFocus.SCROLL_EASING)
-            ) { full -> if (forward) -full / 16 else full / 16 } + fadeOut(tween(180))
+                animationSpec = tween(280, easing = TvFocus.SCROLL_EASING)
+            ) { full -> if (forward) -full / 16 else full / 16 } + fadeOut(tween(160))
             enter togetherWith exit
         },
         label = "routeTransition",

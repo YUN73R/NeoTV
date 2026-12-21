@@ -19,10 +19,20 @@ class AppStore(context: Context) {
     private val sp: SharedPreferences =
         context.applicationContext.getSharedPreferences("neotv_prefs", Context.MODE_PRIVATE)
 
+    // ---- 内存缓存：列表类配置只读一次 SP + Gson 解析，写入时同步刷新缓存 ----
+    private var sourcesCache: List<SourceSite>? = null
+    private var liveSourcesCache: List<LiveSourceEntry>? = null
+    private var favoritesCache: List<MediaItem>? = null
+    private var historyCache: List<WatchRecord>? = null
+    private var searchHistoryCache: List<String>? = null
+
     // ---- 播放源配置 ----
     var sources: List<SourceSite>
-        get() = getJson(KEY_SOURCES, object : TypeToken<List<SourceSite>>() {}.type) ?: emptyList()
-        set(value) = putJson(KEY_SOURCES, value)
+        get() = sourcesCache ?: (getJson(KEY_SOURCES, object : TypeToken<List<SourceSite>>() {}.type) ?: emptyList<SourceSite>()).also { sourcesCache = it }
+        set(value) {
+            sourcesCache = value
+            putJson(KEY_SOURCES, value)
+        }
 
     // ---- 直播 m3u 地址 ----
     var m3uUrl: String
@@ -31,8 +41,11 @@ class AppStore(context: Context) {
 
     /** 用户保存的直播源列表（默认源不入库，用空地址表示） */
     var liveSources: List<LiveSourceEntry>
-        get() = getJson(KEY_LIVE_SOURCES, object : TypeToken<List<LiveSourceEntry>>() {}.type) ?: emptyList()
-        set(value) = putJson(KEY_LIVE_SOURCES, value)
+        get() = liveSourcesCache ?: (getJson(KEY_LIVE_SOURCES, object : TypeToken<List<LiveSourceEntry>>() {}.type) ?: emptyList<LiveSourceEntry>()).also { liveSourcesCache = it }
+        set(value) {
+            liveSourcesCache = value
+            putJson(KEY_LIVE_SOURCES, value)
+        }
 
     /** App 内自更新：用户填写的版本清单地址（Gitee version.json 直链） */
     var updateUrl: String
@@ -77,8 +90,11 @@ class AppStore(context: Context) {
 
     // ---- 收藏 ----
     var favorites: List<MediaItem>
-        get() = getJson(KEY_FAVORITES, object : TypeToken<List<MediaItem>>() {}.type) ?: emptyList()
-        set(value) = putJson(KEY_FAVORITES, value)
+        get() = favoritesCache ?: (getJson(KEY_FAVORITES, object : TypeToken<List<MediaItem>>() {}.type) ?: emptyList<MediaItem>()).also { favoritesCache = it }
+        set(value) {
+            favoritesCache = value
+            putJson(KEY_FAVORITES, value)
+        }
 
     fun toggleFavorite(item: MediaItem): Boolean {
         val current = favorites.toMutableList()
@@ -100,8 +116,11 @@ class AppStore(context: Context) {
 
     // ---- 历史（最多 30 条，按影片去重，带观看时间与进度）----
     var history: List<WatchRecord>
-        get() = loadHistory()
-        set(value) = putJson(KEY_HISTORY_V2, value)
+        get() = historyCache ?: loadHistory().also { historyCache = it }
+        set(value) {
+            historyCache = value
+            putJson(KEY_HISTORY_V2, value)
+        }
 
     /**
      * 只在真正开始播放后才调用：写入或顶置一条观看记录。
@@ -171,8 +190,11 @@ class AppStore(context: Context) {
 
     // ---- 搜索历史（最多 12 条，去重，最新的在前）----
     var searchHistory: List<String>
-        get() = getJson(KEY_SEARCH_HISTORY, object : TypeToken<List<String>>() {}.type) ?: emptyList()
-        set(value) = putJson(KEY_SEARCH_HISTORY, value)
+        get() = searchHistoryCache ?: (getJson(KEY_SEARCH_HISTORY, object : TypeToken<List<String>>() {}.type) ?: emptyList<String>()).also { searchHistoryCache = it }
+        set(value) {
+            searchHistoryCache = value
+            putJson(KEY_SEARCH_HISTORY, value)
+        }
 
     fun addSearchHistory(keyword: String) {
         val kw = keyword.trim()

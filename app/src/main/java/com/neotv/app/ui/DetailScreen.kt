@@ -31,11 +31,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -96,10 +95,12 @@ fun DetailScreen(
     val posterHeight = if (infoHeightPx > 0) with(density) { infoHeightPx.toDp() } else 270.dp
 
     Box(modifier = modifier.fillMaxSize().background(Background)) {
-        // ---- 背景：模糊海报 + 深色渐隐（无模糊能力的旧设备上被蒙层压暗也不突兀）----
+        // ---- 背景：海报压暗 + 深色渐隐 ----
+        // 原来用 blur(42.dp) 做高斯模糊背景：整幅大图实时模糊在 TV GPU/低端盒子上开销极高，
+        // 进详情和切页都会掉帧；改成海报低透明度铺底 + 渐变蒙层，观感接近且零模糊成本。
         Box(
             Modifier.fillMaxWidth().height(300.dp)
-                .blur(42.dp, BlurredEdgeTreatment.Rectangle)
+                .graphicsLayer { alpha = 0.34f }
         ) {
             Poster(item.posterUrl, ContentScale.Crop)
         }

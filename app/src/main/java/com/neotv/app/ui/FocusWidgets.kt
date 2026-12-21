@@ -1,9 +1,7 @@
 package com.neotv.app.ui
 
 import android.os.SystemClock
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -23,8 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -130,22 +127,23 @@ fun FocusableItem(
         }
     }
 
-    val scale by animateFloatAsState(
-        targetValue = if (active) focusScale.coerceAtLeast(TvFocus.SCALE_FOCUSED_MIN) else TvFocus.SCALE_NORMAL,
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS, easing = TvFocus.FOCUS_EASING),
+    // 焦点缩放：获焦用欠阻尼弹簧（略微冲过头再回弹，产生「灵动」的弹性浮起），
+    // 按下再微微内收、松手弹回；失焦用无回弹弹簧干脆收回。
+    val targetScale = when {
+        isPressed -> focusScale.coerceAtLeast(TvFocus.SCALE_FOCUSED_MIN) * TvFocus.PRESS_SCALE_FACTOR
+        active -> focusScale.coerceAtLeast(TvFocus.SCALE_FOCUSED_MIN)
+        else -> TvFocus.SCALE_NORMAL
+    }
+    val scaleSpec = when {
+        isPressed -> TvFocus.PRESS_SPRING
+        active -> TvFocus.FOCUS_SPRING
+        else -> TvFocus.UNFOCUS_SPRING
+    }
+    val scaleState = animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = scaleSpec,
         label = "tvScale",
     )
-    val glowElevation by animateDpAsState(
-        targetValue = if (active) TvFocus.GLOW_ELEVATION_FOCUSED else 0.dp,
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS, easing = TvFocus.FOCUS_EASING),
-        label = "tvGlowElevation",
-    )
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (active) TvFocus.GLOW_ALPHA_FOCUSED else 0f,
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS, easing = TvFocus.FOCUS_EASING),
-        label = "tvGlowAlpha",
-    )
-    val glowColor = focusColor.copy(alpha = glowAlpha)
     // 边框不做宽度动画：失焦时立刻移除，避免缩到 0 之前出现一闪而过的 hairline
     // 焦点边框渐变：白高光 → 主强调 → 辅助色副强调 → 白高光，让每套主题的辅助色在焦点态里形成过渡
     val focusBorderBrush = Brush.linearGradient(
@@ -156,16 +154,26 @@ fun FocusableItem(
             Color.White.copy(alpha = 0.95f),
         )
     )
-
     Box(
         modifier = modifier
-            .scale(scale)
-            .shadow(glowElevation, shape, ambientColor = glowColor, spotColor = Color.Transparent)
+            // scale 只在 graphicsLayer 的绘制阶段读取：动画每帧只重绘，不触发重组，
+            // 也不会带着卡片里的文字/图片一起重组（原来 3 个 animate 状态每帧整项重组）。
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            // 去掉 shadow() 光晕：RenderNode 阴影模糊是 TV 上焦点切换卡顿的最大来源，
+            // 改用描边外圈一层主题色半透明「实色光晕」，零模糊成本。
             .clip(shape)
             .background(if (active) focusedBackgroundColor else backgroundColor)
             .then(
                 when {
-                    active && focusBorderEnabled -> Modifier.border(focusBorderWidth, focusBorderBrush, shape)
+                    active && focusBorderEnabled -> Modifier
+                        .border(focusBorderWidth * 1.8f, focusColor.copy(alpha = 0.16f), shape)
+                        .border(focusBorderWidth, focusBorderBrush, shape)
+                    active && focusColor != Color.Transparent ->
+                        Modifier.border(focusBorderWidth, focusColor.copy(alpha = 0.2f), shape)
                     restingBorder != null -> Modifier.border(TvFocus.BORDER_IDLE, restingBorder, shape)
                     else -> Modifier
                 }

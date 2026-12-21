@@ -1,6 +1,9 @@
 package com.neotv.app.theme
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.unit.dp
 
 /**
@@ -43,4 +46,25 @@ object TvFocus {
     val FOCUS_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     /** 列表/页面滚动动画曲线 */
     val SCROLL_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+
+    /**
+     * 「灵动感」焦点弹簧：获焦时欠阻尼（dampingRatio < 1）→ 放大先略微冲过头再回弹落定，
+     * 像奇异果 TV 那种有弹性的浮起；失焦用接近临界阻尼，快速收回不抖。
+     */
+    val FOCUS_SPRING: SpringSpec<Float> = spring(
+        dampingRatio = 0.46f,
+        stiffness = 780f,
+    )
+    /** 按下瞬间的吸附回弹：比获焦更硬一点，按下立刻缩、松手弹回 */
+    val PRESS_SPRING: SpringSpec<Float> = spring(
+        dampingRatio = 0.62f,
+        stiffness = 1100f,
+    )
+    /** 失焦收回：干净利落，不拖泥带水也不回弹 */
+    val UNFOCUS_SPRING: SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 950f,
+    )
+    /** 按下时的额外缩放系数（在获焦倍率基础上再轻微内收，形成「按下去」的手感） */
+    const val PRESS_SCALE_FACTOR = 0.965f
 }

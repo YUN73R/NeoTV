@@ -358,6 +358,28 @@ private fun LiveContent(
         }
     }
 
+    // 返回键统一处理：面板开→关面板；全屏→第一次提示、2 秒内再按回首页。
+    // 同时挂 BackHandler（系统返回分发）与 onPreviewKeyEvent（遥控器按键）两条通道：
+    // 刚进直播页时根 Box 未必已拿到焦点（被 PlayerView 等抢走），只靠 onPreviewKeyEvent
+    // 会收不到返回键，事件直接落到 Activity 默认返回 → 直接退出 App。
+    fun handleBackKey() {
+        when {
+            showList -> closeList()
+            exitConfirm -> onBack()
+            else -> {
+                exitConfirm = true
+                exitHint = true
+            }
+        }
+    }
+    BackHandler { handleBackKey() }
+
+    // 进入直播页先把焦点交给根 Box，保证上下换台/确认呼出列表从第一帧起就生效
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { rootRequester.requestFocus() }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -365,16 +387,9 @@ private fun LiveContent(
             .focusRequester(rootRequester)
             .onPreviewKeyEvent { event ->
                 // 返回键在父级预览阶段统一拦截：面板开则立即关面板，全屏则连按两次退出。
-                // 放在这里而不是 BackHandler，避免焦点落在频道项时先被子项消费，导致要按两次才关面板。
+                // 放在这里而不是只靠 BackHandler，避免焦点落在频道项时先被子项消费，导致要按两次才关面板。
                 if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (showList) {
-                        closeList()
-                    } else if (exitConfirm) {
-                        onBack()
-                    } else {
-                        exitConfirm = true
-                        exitHint = true
-                    }
+                    handleBackKey()
                     return@onPreviewKeyEvent true
                 }
                 if (event.type == KeyEventType.KeyUp && event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {

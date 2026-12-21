@@ -2,7 +2,6 @@ package com.neotv.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -51,8 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -127,8 +124,6 @@ fun PlayerScreen(
     var playing by remember { mutableStateOf(true) }
     var buffering by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var positionMs by remember { mutableStateOf(0L) }
-    var durationMs by remember { mutableStateOf(0L) }
     // 只有真正开始播放过才算看过：失败/未起播就退出不写历史、不记进度
     var playbackStarted by remember { mutableStateOf(false) }
 
@@ -261,18 +256,6 @@ fun PlayerScreen(
         }
     }
 
-    // 进度轮询（直播无进度条，不轮询）
-    LaunchedEffect(item.id) {
-        if (liveMode) return@LaunchedEffect
-        while (true) {
-            val pos = playerManager.currentPositionMs
-            positionMs = pos
-            durationMs = playerManager.durationMs
-            if (pos > 0L) playbackStarted = true
-            delay(500)
-        }
-    }
-
     // 直播换台提示：1.8 秒后消失
     LaunchedEffect(liveToastTick) {
         if (liveToastTick > 0) {
@@ -333,7 +316,9 @@ fun PlayerScreen(
         else onBack()
     }
 
-    val controlsAlpha by animateFloatAsState(
+    // 用 State 对象在 graphicsLayer 的绘制阶段读取 alpha：淡入淡出每帧只更新图层属性，
+    // 不会每帧重组整个播放器（原来 controlsAlpha 在组合中读取，淡出动画期间整页 60fps 重组）
+    val controlsAlpha = animateFloatAsState(
         targetValue = if (controlsVisible) 1f else 0f,
         animationSpec = tween(220),
         label = "controlsAlpha",
@@ -602,7 +587,8 @@ fun PlayerScreen(
         } else if (error == null) {
             // 控制层（顶部/底部压暗渐变 + 标题/按钮都随 controlsAlpha 一起淡出，
             // 隐藏后不能留下上下两片黑色渐变压在画面上）
-            Box(Modifier.fillMaxSize().graphicsLayer { alpha = controlsAlpha }) {
+            // 进度区自己轮询进度，只在进度条内部重组；控制层隐藏时停止轮询
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = controlsAlpha.value }) {
                 // 顶部/底部压暗渐变：白底画面上文字与控件依然清晰
                 Box(
                     modifier = Modifier
@@ -727,11 +713,13 @@ fun PlayerScreen(
                             }
                         }
                     }
-                    PlayerProgressRow(
-                        positionMs = positionMs,
-                        durationMs = durationMs,
+                    PlayerProgressSection(
+                        itemId = item.id,
+                        playerManager = playerManager,
+                        controlsVisible = controlsVisible,
                         onSeekBy = { delta -> seekWithHint(delta) },
                         onTogglePlay = { playerManager.togglePlayPause() },
+                        onPlaybackProgress = { if (!playbackStarted) playbackStarted = true },
                     )
                     Spacer(Modifier.height(14.dp))
                     Box(Modifier.fillMaxWidth()) {
@@ -903,6 +891,46 @@ private fun formatTime(ms: Long): String {
     else "%02d:%02d".format(minutes, seconds)
 }
 
+/**
+ * 进度轮询隔离层：position/duration 状态只住在这里，每 500ms 更新时仅重组进度条自身，
+ * 不会带着 PlayerScreen 整页（AndroidView、控制层、提示层）一起重组；
+ * 控制层隐藏（active=false）或直播模式时不轮询，空闲零开销。
+ */
+@Composable
+private fun PlayerProgressSection(
+    itemId: String,
+    playerManager: PlayerManager,
+    controlsVisible: Boolean,
+    onSeekBy: (Long) -> Unit,
+    onTogglePlay: () -> Unit,
+    onPlaybackProgress: () -> Unit,
+) {
+    var positionMs by remember(itemId) { mutableStateOf(0L) }
+    var durationMs by remember(itemId) { mutableStateOf(0L) }
+    var startedReported by remember(itemId) { mutableStateOf(false) }
+
+    LaunchedEffect(itemId, controlsVisible) {
+        if (!controlsVisible) return@LaunchedEffect
+        while (true) {
+            val pos = playerManager.currentPositionMs
+            positionMs = pos
+            durationMs = playerManager.durationMs
+            if (pos > 0L && !startedReported) {
+                startedReported = true
+                onPlaybackProgress()
+            }
+            delay(500)
+        }
+    }
+
+    PlayerProgressRow(
+        positionMs = positionMs,
+        durationMs = durationMs,
+        onSeekBy = onSeekBy,
+        onTogglePlay = onTogglePlay,
+    )
+}
+
 /** 无边框进度条：焦点态靠「轨道变粗 + 当前点变大 + 时间文字加粗」体现，不画整行白框 */
 @Composable
 private fun PlayerProgressRow(
@@ -1047,30 +1075,32 @@ private fun PlayerCircleButton(
     val isPressed by interactionSource.collectIsPressedAsState()
     val active = isFocused || isHovered || isPressed
 
-    val scale by animateFloatAsState(
+    // 去掉阴影模糊（TV 上开销大），缩放走弹簧并在 graphicsLayer 绘制阶段读取，避免每帧重组
+    val scaleState = animateFloatAsState(
         targetValue = if (active) 1.12f else 1f,
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS, easing = FastOutSlowInEasing),
+        animationSpec = if (active) TvFocus.FOCUS_SPRING else TvFocus.UNFOCUS_SPRING,
         label = "playerBtnScale",
-    )
-    val elevation by animateDpAsState(
-        targetValue = if (active) 14.dp else 0.dp,
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS),
-        label = "playerBtnElevation",
     )
     // 焦点态只给背景色，不画边框；平时统一半透明底
     val background by animateColorAsState(
         targetValue = if (active) Accent else Color.White.copy(alpha = 0.15f),
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS),
+        animationSpec = tween(160),
         label = "playerBtnBg",
     )
 
     Box(
         modifier = modifier
             .size(size)
-            .scale(scale)
-            .shadow(elevation, CircleShape)
+            .graphicsLayer {
+                scaleX = scaleState.value
+                scaleY = scaleState.value
+            }
             .clip(CircleShape)
             .background(background)
+            .then(
+                if (active) Modifier.border(1.5.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+                else Modifier
+            )
             .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
             .hoverable(interactionSource)
             .focusRequester(focusRequester)
@@ -1213,24 +1243,30 @@ private fun RetryButton(
         }
     }
 
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (active) 1.06f else 1f,
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS),
+        animationSpec = if (active) TvFocus.FOCUS_SPRING else TvFocus.UNFOCUS_SPRING,
         label = "retryScale",
     )
     val retryBackground by animateColorAsState(
         targetValue = if (active) Accent else Accent.copy(alpha = 0.72f),
-        animationSpec = tween(TvFocus.ANIM_DURATION_MS),
+        animationSpec = tween(160),
         label = "retryBg",
     )
 
     Box(
         modifier = modifier
             .height(NovaDimens.ActionHeight)
-            .scale(scale)
-            .shadow(if (active) 10.dp else 0.dp, NovaDimens.ShapeAction)
+            .graphicsLayer {
+                scaleX = scaleState.value
+                scaleY = scaleState.value
+            }
             .clip(NovaDimens.ShapeAction)
             .background(retryBackground)
+            .then(
+                if (active) Modifier.border(1.5.dp, Color.White.copy(alpha = 0.6f), NovaDimens.ShapeAction)
+                else Modifier
+            )
             .pointerInput(Unit) { detectTapGestures(onTap = { onClick() }) }
             .hoverable(interactionSource)
             .focusRequester(focusRequester)
