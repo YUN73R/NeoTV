@@ -10,7 +10,7 @@
   </p>
 </div>
 
-<img src="./app/src/main/res/drawable-nodpi/player_brand.png" style="height:40px" />
+<img src="./app/src/main/res/drawable-nodpi/player_brand.png" style="height:40px" height="40" />
 
 ## NeoTV
 
@@ -267,10 +267,14 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 
 | 字段 | 说明 |
 | --- | --- |
-| `versionCode` | 整数，**必须大于**当前 APK 的 `versionCode`（`app/build.gradle.kts` 里）才会提示更新 |
-| `versionName` | 展示给用户的版本号，如 `1.0.0` |
+| `versionCode` | 整数，**必须等于本次发布 APK 的 versionCode**（即 `app/build.gradle.kts` 里的值）。用户装完 APK 后就是这个版本，只有相等才不会重复提示更新。**发版时递增**。 |
+| `versionName` | 展示给用户的版本号，如 `1.0.0`，与 `app/build.gradle.kts` 保持一致 |
 | `apkUrl` | APK 直链；写完整 http(s) URL 直接用，写相对文件名则相对 version.json 所在目录解析 |
 | `changelog` | 更新说明，弹窗里展示，用 `\n` 换行 |
+
+> ⚠️ **最常见的坑**：`version.json` 的 `versionCode` 必须 **等于**（不是大于）APK 里的值。
+> 若写成更大：用户装完 APK 后仍是旧 code，检查更新会永远提示"有新版本"→ 下载同一个包 → 死循环。
+> 判断更新的逻辑是：`version.json.versionCode > 用户手机上 APK 的 versionCode`。装完新版后两者相等，就不再提示。
 
 ### 当前仓库的配置（GitHub 源 + Gitee 镜像）
 
@@ -282,24 +286,68 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 > **为什么 APK 放 Releases 而不是仓库根目录？**
 > Gitee 免费版对 raw 直链的大文件（APK 约 12MB）会返回 `403 large file require login`，匿名下载不了；Release 附件直链可以免登录下载。所以 `version.json`（小文件）走 raw，APK 走 Release 附件。
 
-### 发一个新版本的完整流程
+### 发版铁律（先记住这三条）
 
-1. **改版本号**：`app/build.gradle.kts` 里递增 `versionCode`、`versionName`。
-2. **改版本清单**：项目根目录 `version.json`，递增 `versionCode`（要比上面 APK 的大）、改 `versionName`、`apkUrl`（指向新 Release 附件）、更新 `changelog`。
-3. **打正式包**：
-   ```bash
-   ./gradlew assembleRelease
-   ```
-   产物：`app/build/outputs/apk/release/app-release.apk`（已签名）。
-4. **上传 APK 到 Gitee Releases**：在 Gitee 仓库网页创建/编辑 Release：
-   - 标签与你 `apkUrl` 里写的一致（当前是 `v1.0.0`）；
-   - 附件上传 `app/build/outputs/apk/release/app-release.apk`，文件名保持 `app-release.apk`。
-5. **推送 version.json**：
-   ```bash
-   git add version.json && git commit -m "release: vX.Y.Z" && git push
-   ```
-   Gitee 镜像会自动同步，稍等片刻 `https://gitee.com/YUN73R/NeoTV/raw/main/version.json` 即更新。
-6. **验证**：装旧版点「检查更新」，应弹新版提示 → 下载 → 安装。
+1. **versionCode 两处相等**：`app/build.gradle.kts` 的 `versionCode` = `version.json` 的 `versionCode`，且每次发版 +1。
+2. **标签三处一致**：`version.json` 的 `apkUrl` 里的标签 = Gitee Release 的标签 = `v<versionName>`；附件文件名统一 `app-release.apk`。
+3. **先传包后推送**：先把 APK 传到 Release，再 `git push` version.json（顺序反了会有短暂 404）。
+
+### 发一个新版本的完整流程（照着勾）
+
+以发 **v1.1.0（versionCode=3）** 为例：
+
+- [ ] **1. 改 APK 版本号** — 文件 `app/build.gradle.kts`（注意是 `app/` 目录下那个，不是根目录的）：
+      ```kotlin
+      defaultConfig {
+          versionCode = 3        // 递增
+          versionName = "1.1.0"
+      }
+      ```
+
+- [ ] **2. 改版本清单** — 文件 `version.json`（项目根目录），三个字段都要改：
+      ```json
+      {
+        "versionCode": 3,
+        "versionName": "1.1.0",
+        "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
+        "changelog": "1. 本次更新内容\n2. 另一条"
+      }
+      ```
+      ⚠️ `versionCode` 必须与第 1 步**相等**；`apkUrl` 里的 `v1.1.0` 就是第 4 步要建的 Release 标签。
+
+- [ ] **3. 打包** — 在项目根目录执行：
+      ```bash
+      ./gradlew assembleRelease
+      ```
+      产物：`app/build/outputs/apk/release/app-release.apk`（已签名，可直接安装）。
+
+- [ ] **4. 上传 APK 到 Gitee Release** — 网页操作 `https://gitee.com/YUN73R/NeoTV/releases`：
+      - 新建 Release，标签填 `v1.1.0`（与 `apkUrl` 一致）；
+      - 附件上传第 3 步的产物，**文件名保持 `app-release.apk`**（与 `apkUrl` 末尾一致）。
+      - 若是更新已有版本的包：先删旧附件再传新的。
+
+- [ ] **5. 推送到 GitHub** — 源仓库，Gitee 镜像会自动同步：
+      ```bash
+      git add app/build.gradle.kts version.json
+      git commit -m "release: v1.1.0"
+      git push
+      ```
+      等片刻确认 `https://gitee.com/YUN73R/NeoTV/raw/main/version.json` 已同步为新内容。
+
+- [ ] **6. 验证** — 装旧版点「设置 → 检查更新」→ 应弹 v1.1.0 → 下载安装 → 装完后再检查应提示"已是最新版本"（不再循环）。
+
+### 版本号对照表（一眼看懂三者关系）
+
+| 位置 | 本次值 | 作用 |
+| --- | --- | --- |
+| `app/build.gradle.kts` → `versionCode` | 3 | APK 装到用户手机后的真实版本 |
+| `version.json` → `versionCode` | 3 | App 判断有无新版的依据（**必须等于上一行**） |
+| `version.json` → `apkUrl` 标签 | `v1.1.0` | 决定去哪个 Release 下载 |
+| Gitee Release 标签 | `v1.1.0` | **必须等于上一行** |
+| Gitee Release 附件名 | `app-release.apk` | **必须等于 apkUrl 末尾的文件名** |
+
+> 装完后"是否还提示更新"的判断：`version.json.versionCode > 手机里 APK 的 versionCode`。
+> 相等 = 不提示（正确）；version.json 更大 = 一直提示（死循环，检查上面表格哪行没对齐）。
 
 ### 一键发布脚本（可选）
 
