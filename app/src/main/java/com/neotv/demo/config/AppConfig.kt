@@ -11,7 +11,7 @@ package com.neotv.demo.config
  *      返回 JSON 的 list[].vod_douban_id 用来和豆瓣 id 对齐；
  *      list[].vod_play_url 用 $$$ 分播放源、# 分集、$ 分「集名,地址」。
  */
-data class SourceSite(val key: String, val name: String, val api: String, val detail: String? = null)
+data class SourceSite(val key: String, val name: String, val api: String)
 
 /** 用户保存的直播源：id 用于增删，name 展示在设置页，url 为完整 m3u/m3u8 地址 */
 data class LiveSourceEntry(val id: String, val name: String, val url: String)
@@ -20,15 +20,15 @@ object AppConfig {
     /** 内置聚合源：移植自旧项目配置，全部参与并发查询 */
     val PLAY_SOURCES: List<SourceSite> = listOf(
         SourceSite("ruyi", "如意", "https://cj.rycjapi.com"),
-        SourceSite("dyttzy", "电影天堂", "http://caiji.dyttzyapi.com", "http://caiji.dyttzyapi.com"),
+        SourceSite("dyttzy", "电影天堂", "http://caiji.dyttzyapi.com"),
         SourceSite("bfzy", "暴风", "https://bfzyapi.com"),
         SourceSite("tyyszy", "天涯", "https://tyyszy.com"),
         SourceSite("xiaomaomi", "小猫咪", "https://zy.xiaomaomi.cc"),
-        SourceSite("ffzy", "非凡影视", "http://ffzy5.tv", "http://ffzy5.tv"),
-        SourceSite("heimuer", "黑木耳", "https://json.heimuer.xyz", "https://heimuer.tv"),
+        SourceSite("ffzy", "非凡影视", "http://ffzy5.tv"),
+        SourceSite("heimuer", "黑木耳", "https://json.heimuer.xyz"),
         SourceSite("zy360", "360", "https://360zy.com"),
         SourceSite("wolong", "卧龙", "https://wolongzyw.com"),
-        SourceSite("jisu", "极速", "https://jszyapi.com", "https://jszyapi.com"),
+        SourceSite("jisu", "极速", "https://jszyapi.com"),
         SourceSite("dbzy", "豆瓣源", "https://dbzy.com"),
         SourceSite("mozhua", "魔爪", "https://mozhuazy.com"),
         SourceSite("mdzy", "魔都", "https://www.mdzyapi.com"),
