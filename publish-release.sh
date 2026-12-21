@@ -113,7 +113,7 @@ elif [ "$PLATFORM" = "gitee" ]; then
   RID=$(echo "$REL" | extract_id)
   if [ -z "$RID" ]; then
     echo "== 创建 Release $TAG =="
-    BODY="access_token=$TOKEN&tag_name=$TAG&name=NeoTV%20$TAG&body=$(printf '%s' "$CHANGELOG" | sed 's/ /%20/g')"
+    BODY="access_token=$TOKEN&tag_name=$TAG&target_commitish=main&name=NeoTV%20$TAG&body=$(printf '%s' "$CHANGELOG" | sed 's/ /%20/g')"
     REL=$($CURL -sL -X POST -d "$BODY" --max-time 30 "$API" 2>/dev/null)
     RID=$(echo "$REL" | extract_id)
     [ -n "$RID" ] || { echo "创建失败：$REL"; exit 1; }
