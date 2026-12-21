@@ -366,6 +366,8 @@ bash publish-release.sh gitee     # 发布到 Gitee Releases
 
 > Windows 上 `.sh` 脚本要用 **Git Bash** 运行；在 PowerShell 里直接 `.\publish-release.sh` 会弹出「选择应用打开」对话框。
 
+> **关于「ping 通但脚本报网络不通」**：若本机走代理且代理对 HTTPS 做了中间人（MITM），Windows 版 curl（schannel）会因 `CRYPT_E_NO_REVOCATION_CHECK`（无法检查证书吊销）握手失败，curl 返回 000，看起来像网络不通。脚本已自动探测并对此类 curl 加 `--ssl-no-revoke` 参数解决。若你的 curl 不支持该参数，脚本会自动不加。手动排查时可用 `curl -v https://api.github.com` 看具体报错。
+
 ### 换成自己的更新地址
 
 1. 把 `version.json` 和 APK 放到自己的公开仓库 / 服务器；
