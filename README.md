@@ -234,7 +234,7 @@ adb -s <设备序列号> install -r app/build/outputs/apk/release/app-release.ap
 - 当前版本在 `app/build.gradle.kts` 的 `versionCode` / `versionName` 中维护；
 - 更新检查逻辑见下方「发布与更新」。
 
-## 🚀 发布与更新
+## 🚩 发布与更新
 
 ### 更新机制总览
 
