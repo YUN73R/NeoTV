@@ -92,11 +92,22 @@ if [ "$PLATFORM" = "github" ]; then
     echo "Release 已存在 id=$RID"
   fi
 
+  echo "== 删除同名旧附件 =="
+  ASSETS=$($CURL -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "$API/$RID/assets" 2>/dev/null)
+  echo "$ASSETS" | grep -o '"id":[0-9]*,"name":"[^"]*"' | while IFS= read -r line; do
+    aid=$(echo "$line" | grep -o '"id":[0-9]*' | grep -o '[0-9]*')
+    aname=$(echo "$line" | sed -n 's/.*"name":"\([^"]*\)".*/\1/p')
+    if [ "$aname" = "$APK_NAME" ]; then
+      $CURL -sL -X DELETE -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" --max-time 30 "$API/assets/$aid" >/dev/null 2>&1
+      echo "  已删旧附件 $aid"
+    fi
+  done
+
   echo "== 上传 APK =="
   UP="https://uploads.github.com/repos/$REPO/releases/$RID/assets?name=$APK_NAME"
   RES=$($CURL -sL -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" -H "Content-Type: application/octet-stream" -X POST --data-binary "@$APK" --max-time 180 "$UP" 2>/dev/null)
   URL=$(echo "$RES" | extract_url)
-  [ -n "$URL" ] || { echo "上传失败（可能同名附件已存在）：$RES"; exit 1; }
+  [ -n "$URL" ] || { echo "上传失败：$RES"; exit 1; }
   echo "发布成功：$URL"
 
 elif [ "$PLATFORM" = "gitee" ]; then
@@ -131,7 +142,10 @@ elif [ "$PLATFORM" = "gitee" ]; then
   fi
 
   echo "== 上传 APK =="
-  RES=$($CURL -sL -F "access_token=$TOKEN" -F "file=@$APK" --max-time 180 "$API/$RID/attach_files" 2>/dev/null)
+  # Gitee 以文件的 basename 作为附件名，先复制成固定名 app-release.apk（与 apkUrl 一致）
+  TMP_APK="/tmp/neotv_publish_$APK_NAME"
+  cp "$APK" "$TMP_APK"
+  RES=$($CURL -sL -F "access_token=$TOKEN" -F "file=@$TMP_APK;filename=$APK_NAME" --max-time 180 "$API/$RID/attach_files" 2>/dev/null)
   URL=$(echo "$RES" | extract_url)
   echo "发布结果：${URL:-$RES}"
 
