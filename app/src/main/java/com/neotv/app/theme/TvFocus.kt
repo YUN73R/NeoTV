@@ -55,16 +55,9 @@ object TvFocus {
         dampingRatio = 0.46f,
         stiffness = 780f,
     )
-    /** 按下瞬间的吸附回弹：比获焦更硬一点，按下立刻缩、松手弹回 */
-    val PRESS_SPRING: SpringSpec<Float> = spring(
-        dampingRatio = 0.62f,
-        stiffness = 1100f,
-    )
     /** 失焦收回：干净利落，不拖泥带水也不回弹 */
     val UNFOCUS_SPRING: SpringSpec<Float> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = 950f,
     )
-    /** 按下时的额外缩放系数（在获焦倍率基础上再轻微内收，形成「按下去」的手感） */
-    const val PRESS_SCALE_FACTOR = 0.965f
 }

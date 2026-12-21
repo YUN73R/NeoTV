@@ -128,20 +128,10 @@ fun FocusableItem(
     }
 
     // 焦点缩放：获焦用欠阻尼弹簧（略微冲过头再回弹，产生「灵动」的弹性浮起），
-    // 按下再微微内收、松手弹回；失焦用无回弹弹簧干脆收回。
-    val targetScale = when {
-        isPressed -> focusScale.coerceAtLeast(TvFocus.SCALE_FOCUSED_MIN) * TvFocus.PRESS_SCALE_FACTOR
-        active -> focusScale.coerceAtLeast(TvFocus.SCALE_FOCUSED_MIN)
-        else -> TvFocus.SCALE_NORMAL
-    }
-    val scaleSpec = when {
-        isPressed -> TvFocus.PRESS_SPRING
-        active -> TvFocus.FOCUS_SPRING
-        else -> TvFocus.UNFOCUS_SPRING
-    }
+    // 失焦用无回弹弹簧干脆收回。只保留放大弹簧，不做按压缩放。
     val scaleState = animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = scaleSpec,
+        targetValue = if (active) focusScale.coerceAtLeast(TvFocus.SCALE_FOCUSED_MIN) else TvFocus.SCALE_NORMAL,
+        animationSpec = if (active) TvFocus.FOCUS_SPRING else TvFocus.UNFOCUS_SPRING,
         label = "tvScale",
     )
     // 边框不做宽度动画：失焦时立刻移除，避免缩到 0 之前出现一闪而过的 hairline
@@ -163,17 +153,13 @@ fun FocusableItem(
                 scaleX = s
                 scaleY = s
             }
-            // 去掉 shadow() 光晕：RenderNode 阴影模糊是 TV 上焦点切换卡顿的最大来源，
-            // 改用描边外圈一层主题色半透明「实色光晕」，零模糊成本。
+            // 去掉 shadow() 光晕：RenderNode 阴影模糊是 TV 上焦点切换卡顿的最大来源。
+            // 焦点边框保持原来的单层渐变描边，不再叠加额外外圈光晕。
             .clip(shape)
             .background(if (active) focusedBackgroundColor else backgroundColor)
             .then(
                 when {
-                    active && focusBorderEnabled -> Modifier
-                        .border(focusBorderWidth * 1.8f, focusColor.copy(alpha = 0.16f), shape)
-                        .border(focusBorderWidth, focusBorderBrush, shape)
-                    active && focusColor != Color.Transparent ->
-                        Modifier.border(focusBorderWidth, focusColor.copy(alpha = 0.2f), shape)
+                    active && focusBorderEnabled -> Modifier.border(focusBorderWidth, focusBorderBrush, shape)
                     restingBorder != null -> Modifier.border(TvFocus.BORDER_IDLE, restingBorder, shape)
                     else -> Modifier
                 }
