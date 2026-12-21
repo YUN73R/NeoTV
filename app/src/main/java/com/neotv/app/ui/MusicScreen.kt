@@ -206,7 +206,7 @@ fun MusicScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 var inputFocused by remember { mutableStateOf(false) }
                 Row(
-                    Modifier.weight(1f).height(46.dp)
+                    Modifier.weight(1f).height(40.dp)
                         .clip(RoundedCornerShape(23.dp))
                         .background(Surface.copy(alpha = 0.92f))
                         .padding(horizontal = 16.dp),
@@ -254,8 +254,8 @@ fun MusicScreen(
                     shape = NovaDimens.ShapeControl,
                     backgroundColor = if (view == MusicView.FAVORITES) Accent else SurfaceLight.copy(alpha = 0.92f),
                     focusedBackgroundColor = Accent,
-                    modifier = Modifier.height(46.dp),
-                ) { Text("♥ 收藏", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp)) }
+                    modifier = Modifier.height(40.dp),
+                ) { Text("♥ 收藏", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp)) }
             }
             if (exitConfirm) {
                 Spacer(Modifier.height(6.dp))
@@ -324,8 +324,8 @@ fun MusicScreen(
                                     shape = NovaDimens.ShapeControl,
                                     backgroundColor = Color.White.copy(alpha = 0.08f),
                                     focusedBackgroundColor = Accent,
-                                    modifier = Modifier.height(34.dp),
-                                ) { Text("‹ 返回音乐首页", color = Color.White, fontSize = 12.5.sp,
+                                    modifier = Modifier.height(28.dp),
+                                ) { Text("‹ 返回音乐首页", color = Color.White, fontSize = 11.5.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp)) }
                                 Spacer(Modifier.width(12.dp))
                                 Text(
@@ -382,7 +382,7 @@ fun MusicScreen(
             if (current != null) {
                 Column(
                     Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)
-                        .height(62.dp).fillMaxWidth(0.86f)
+                        .height(52.dp).fillMaxWidth(0.86f)
                         .clip(NovaDimens.ShapeAction).background(SurfaceLight.copy(alpha = 0.96f)),
                 ) {
                     Box(Modifier.fillMaxWidth().height(2.dp).background(Color.White.copy(alpha = 0.12f))) {
@@ -408,7 +408,7 @@ fun MusicScreen(
                             onFocused = {}, onClick = { manager.togglePlayPause() },
                             shape = NovaDimens.ShapeControl,
                             backgroundColor = Accent.copy(alpha = 0.22f), focusedBackgroundColor = Accent,
-                            modifier = Modifier.width(62.dp).height(34.dp),
+                            modifier = Modifier.width(56.dp).height(28.dp),
                         ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(if (manager.isPlaying) "暂停" else "播放", color = Color.White, fontSize = 12.sp) } }
                         Spacer(Modifier.width(8.dp))
@@ -418,7 +418,7 @@ fun MusicScreen(
                             onFocused = {}, onClick = { playerVisible = true },
                             shape = NovaDimens.ShapeControl,
                             backgroundColor = Accent.copy(alpha = 0.22f), focusedBackgroundColor = Accent,
-                            modifier = Modifier.width(62.dp).height(34.dp),
+                            modifier = Modifier.width(56.dp).height(28.dp),
                         ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("展开", color = Color.White, fontSize = 12.sp) } }
                     }
@@ -679,8 +679,8 @@ private fun MusicPlayerView(
                     onFocused = {}, onClick = onBack,
                     shape = NovaDimens.ShapeControl, backgroundColor = Color.White.copy(alpha = 0.10f),
                     focusedBackgroundColor = Accent,
-                    modifier = Modifier.height(36.dp),
-                ) { Text("‹ 返回音乐", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp)) }
+                    modifier = Modifier.height(30.dp),
+                ) { Text("‹ 返回音乐", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp)) }
                 Spacer(Modifier.weight(1f))
                 Text(
                     buildAnnotatedString {
@@ -738,9 +738,9 @@ private fun MusicPlayerView(
                             shape = NovaDimens.ShapeControl,
                             backgroundColor = if (isFavorite) Accent.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
                             focusedBackgroundColor = Accent,
-                            modifier = Modifier.height(34.dp),
-                        ) { Text(if (isFavorite) "♥ 已收藏" else "♡ 收藏这首歌", color = Color.White, fontSize = 12.5.sp,
-                            modifier = Modifier.padding(horizontal = 13.dp)) }
+                            modifier = Modifier.height(30.dp),
+                        ) { Text(if (isFavorite) "♥ 已收藏" else "♡ 收藏这首歌", color = Color.White, fontSize = 11.5.sp,
+                            modifier = Modifier.padding(horizontal = 11.dp)) }
                     }
                 }
                 Spacer(Modifier.width(28.dp))
@@ -798,7 +798,7 @@ private fun MusicPlayerView(
             Spacer(Modifier.height(12.dp))
 
             // 控制条
-            Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlayerButton("◀◀", "上一首", onPrev)
                 Spacer(Modifier.width(18.dp))
                 PlayerButton(if (playing) "❚❚" else "▶", "播放/暂停", { manager.togglePlayPause() }, primary = true)
@@ -836,7 +836,7 @@ private fun MusicPlayerView(
                             shape = NovaDimens.ShapeControl,
                             backgroundColor = if (index == currentIndex) Accent.copy(alpha = 0.24f) else Color.Transparent,
                             focusedBackgroundColor = SurfaceLight,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp),
                         ) { active ->
                             Column(Modifier.fillMaxSize().padding(horizontal = 12.dp),
                                 verticalArrangement = Arrangement.Center) {
@@ -861,10 +861,10 @@ private fun PlayerButton(text: String, label: String, onClick: () -> Unit, prima
         shape = if (primary) RoundedCornerShape(28.dp) else NovaDimens.ShapeControl,
         backgroundColor = if (primary) Accent else Color.White.copy(alpha = 0.10f),
         focusedBackgroundColor = Accent.copy(alpha = 0.78f),
-        modifier = Modifier.height(if (primary) 48.dp else 40.dp),
+        modifier = Modifier.height(if (primary) 42.dp else 34.dp),
     ) {
-        Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 16.dp))
+        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 12.dp))
     }
 }
 
