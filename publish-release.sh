@@ -98,9 +98,15 @@ if [ "$PLATFORM" = "github" ]; then
 elif [ "$PLATFORM" = "gitee" ]; then
   REPO="YUN73R/NeoTV"
   API="https://gitee.com/api/v5/repos/$REPO/releases"
-  TOKEN=$(get_token gitee.com)
-  [ -n "$TOKEN" ] || { echo "错误：未找到 Gitee 凭据"; exit 1; }
-  echo "已读取 Gitee 凭据"
+  # Gitee API 需要「私人令牌」，不能用登录密码（git 凭据里存的是登录密码）。
+  # 优先用环境变量 GITEE_TOKEN，其次从 git 凭据读取（若用户把令牌存进了凭据）。
+  TOKEN="${GITEE_TOKEN:-}"
+  if [ -z "$TOKEN" ]; then
+    TOKEN=$(get_token gitee.com)
+    echo "提示：未设置 GITEE_TOKEN，尝试从 git 凭据读取（若是登录密码会 401）"
+  fi
+  [ -n "$TOKEN" ] || { echo "错误：未找到 Gitee 令牌。请设置 GITEE_TOKEN 环境变量（Gitee 私人令牌）"; exit 1; }
+  echo "已读取 Gitee 令牌（长度 ${#TOKEN}）"
 
   echo "== 查询 Release $TAG =="
   REL=$($CURL -sL --max-time 30 "$API/tags/$TAG?access_token=$TOKEN" 2>/dev/null)
