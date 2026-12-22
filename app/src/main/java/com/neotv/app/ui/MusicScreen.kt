@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +56,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.SpanStyle
@@ -125,8 +128,25 @@ fun MusicScreen(
 
     val firstItemRequester = remember { FocusRequester() }
     val inputRequester = remember { FocusRequester() }
+    val favRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val homeListState = rememberLazyListState()
+    val uiScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    // 榜单卡片获焦时放大 4%，而系统的 bringIntoView 只按未放大的边界滚动，
+    // 底边会被屏幕切掉一截；获焦后补滚一段，把放大后的卡片完整送进可视区。
+    fun scrollRankIntoView() {
+        uiScope.launch {
+            delay(180) // 等系统 bringIntoView 先滚完，避免互相抢滚动
+            val extra = with(density) { 36.dp.toPx() }
+            val info = homeListState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull() ?: return@launch
+            val overflow = last.offset + last.size + extra - info.viewportEndOffset
+            if (overflow > 0f) homeListState.animateScrollBy(overflow)
+        }
+    }
 
     LaunchedEffect(Unit) {
         loading = true
@@ -234,10 +254,17 @@ fun MusicScreen(
                             .onPreviewKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown &&
                                     event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
-                                    songs.isNotEmpty()
+                                    (songs.isNotEmpty() || newSongs.isNotEmpty())
                                 ) {
                                     keyboard?.hide()
                                     runCatching { firstItemRequester.requestFocus() }
+                                    true
+                                } else if (event.type == KeyEventType.KeyDown &&
+                                    event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT &&
+                                    keyword.text.isEmpty()
+                                ) {
+                                    // 空关键词时右键没有光标可移动，直接跳到「收藏」
+                                    runCatching { favRequester.requestFocus() }
                                     true
                                 } else false
                             },
@@ -250,7 +277,9 @@ fun MusicScreen(
                 Spacer(Modifier.width(10.dp))
                 FocusableItem(
                     isFocusTarget = false,
-                    leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = true,
+                    // 左侧是搜索框、下面是正片列表：左/下要能离开，只有右和上拦住
+                    leftBoundary = false, rightBoundary = true, upBoundary = true, downBoundary = false,
+                    requester = favRequester,
                     onFocused = {},
                     onClick = {
                         view = if (view == MusicView.FAVORITES) MusicView.HOME else MusicView.FAVORITES
@@ -276,8 +305,10 @@ fun MusicScreen(
                             }
                         } else {
                             LazyColumn(
-                                Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = if (currentIndex >= 0) 76.dp else 12.dp),
+                                state = homeListState,
+                                modifier = Modifier.fillMaxSize(),
+                                // 底部留足余量：排行榜是最后一项，获焦放大后要能完整滚进可视区
+                                contentPadding = PaddingValues(bottom = if (currentIndex >= 0) 104.dp else 48.dp),
                                 verticalArrangement = Arrangement.spacedBy(18.dp),
                             ) {
                                 item {
@@ -287,10 +318,13 @@ fun MusicScreen(
                                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         contentPadding = PaddingValues(horizontal = 2.dp),
                                     ) {
-                                        itemsIndexed(newSongs.take(20)) { index, song ->
+                                        val rowSongs = newSongs.take(20)
+                                        itemsIndexed(rowSongs) { index, song ->
                                             MusicCoverCard(
                                                 song = song,
                                                 requester = if (index == 0) firstItemRequester else null,
+                                                index = index,
+                                                total = rowSongs.size,
                                                 onClick = { playIn(newSongs, index) },
                                             )
                                         }
@@ -300,16 +334,22 @@ fun MusicScreen(
                                     MusicSectionTitle("排行榜")
                                     Spacer(Modifier.height(10.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        RANK_CARDS.forEach { (topId, title) ->
+                                        RANK_CARDS.forEachIndexed { cardIndex, (topId, title) ->
                                             val list = if (topId == 62) riseSongs else hotSongs
                                             MusicRankCard(
                                                 title = title,
                                                 songs = list,
                                                 modifier = Modifier.weight(1f),
+                                                index = cardIndex,
+                                                total = RANK_CARDS.size,
+                                                onFocused = { scrollRankIntoView() },
                                                 onClick = { chartTitle = title; view = MusicView.CHART },
                                             )
                                         }
                                     }
+                                    // 卡片获焦会放大 4%，bringIntoView 只按未放大的边界滚动，
+                                    // 留出这段空间才能让放大后的卡片底边完整落在屏幕内
+                                    Spacer(Modifier.height(30.dp))
                                 }
                             }
                         }
@@ -428,13 +468,13 @@ fun MusicScreen(
                             color = TextSecondary, fontSize = 12.sp, maxLines = 1,
                             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                         )
-                        MiniIconButton("◀|") { move(-1) }
+                        MiniIconButton("◀|", index = 0, total = 4) { move(-1) }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton(if (manager.isPlaying) "Ⅱ" else "▶", primary = true) { manager.togglePlayPause() }
+                        MiniIconButton(if (manager.isPlaying) "Ⅱ" else "▶", index = 1, total = 4, primary = true) { manager.togglePlayPause() }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton("|▶") { move(1) }
+                        MiniIconButton("|▶", index = 2, total = 4) { move(1) }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton("⌄") { playerVisible = true }
+                        MiniIconButton("⌄", index = 3, total = 4) { playerVisible = true }
                     }
                 }
             }
@@ -476,12 +516,15 @@ private fun MusicSectionTitle(title: String) {
 private fun MusicCoverCard(
     song: MusicTrack,
     requester: FocusRequester?,
+    index: Int,
+    total: Int,
     onClick: () -> Unit,
 ) {
     FocusableItem(
         isFocusTarget = false,
-        leftBoundary = true, rightBoundary = true,
-        upBoundary = true, downBoundary = true,
+        // 只有行首/行尾才拦左右，中间项要能横向滑动；上下都要能离开这一行
+        leftBoundary = index == 0, rightBoundary = index == total - 1,
+        upBoundary = false, downBoundary = false,
         requester = requester,
         onFocused = {}, onClick = onClick,
         shape = RoundedCornerShape(10.dp),
@@ -489,7 +532,8 @@ private fun MusicCoverCard(
         focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
         modifier = Modifier.width(180.dp),
     ) {
-        Column {
+        // 内边距：避免文字紧贴焦点框圆角，获焦放大时被 clip 切掉
+        Column(Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current).data(song.coverUrl).crossfade(false).build(),
                 contentDescription = null, contentScale = ContentScale.Crop,
@@ -508,13 +552,16 @@ private fun MusicRankCard(
     title: String,
     songs: List<MusicTrack>,
     modifier: Modifier = Modifier,
+    index: Int,
+    total: Int,
+    onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     FocusableItem(
         isFocusTarget = false,
-        leftBoundary = true, rightBoundary = true,
-        upBoundary = true, downBoundary = true,
-        onFocused = {}, onClick = onClick,
+        leftBoundary = index == 0, rightBoundary = index == total - 1,
+        upBoundary = false, downBoundary = true,
+        onFocused = onFocused, onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         backgroundColor = Surface.copy(alpha = 0.86f),
         focusedBackgroundColor = SurfaceLight,
@@ -692,7 +739,7 @@ private fun MusicPlayerView(
         Column(Modifier.fillMaxSize().padding(24.dp)) {
             // 顶栏：左侧收起，中间标题/歌手（旧项目同款）
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MiniIconButton("⌄") { onBack() }
+                MiniIconButton("⌄", index = 0, total = 1, upBoundary = true, downBoundary = false) { onBack() }
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -798,11 +845,11 @@ private fun MusicPlayerView(
             Spacer(Modifier.height(10.dp))
             val ratio = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                MiniIconButton("◀|") { onPrev() }
+                MiniIconButton("◀|", index = 0, total = 5) { onPrev() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton(if (playing) "Ⅱ" else "▶", primary = true) { manager.togglePlayPause() }
+                MiniIconButton(if (playing) "Ⅱ" else "▶", index = 1, total = 5, primary = true) { manager.togglePlayPause() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton("|▶") { onNext() }
+                MiniIconButton("|▶", index = 2, total = 5) { onNext() }
                 Spacer(Modifier.width(14.dp))
                 Text(formatTime(positionMs), color = TextSecondary, fontSize = 11.sp)
                 Spacer(Modifier.width(8.dp))
@@ -815,9 +862,9 @@ private fun MusicPlayerView(
                 Spacer(Modifier.width(12.dp))
                 Text("♪", color = Accent, fontSize = 15.sp)
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton("≡") { onToggleQueue() }
+                MiniIconButton("≡", index = 3, total = 5) { onToggleQueue() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton("⌄") { onBack() }
+                MiniIconButton("⌄", index = 4, total = 5) { onBack() }
             }
         }
 
@@ -861,10 +908,20 @@ private fun MusicPlayerView(
 }
 
 @Composable
-private fun MiniIconButton(text: String, primary: Boolean = false, onClick: () -> Unit) {
+private fun MiniIconButton(
+    text: String,
+    index: Int,
+    total: Int,
+    primary: Boolean = false,
+    upBoundary: Boolean = false,
+    downBoundary: Boolean = true,
+    onClick: () -> Unit,
+) {
     FocusableItem(
         isFocusTarget = false,
-        leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = true,
+        // 控制条一行五个按钮：只有首尾拦左右，中间必须能横向移动；下键无内容可去
+        leftBoundary = index == 0, rightBoundary = index == total - 1,
+        upBoundary = upBoundary, downBoundary = downBoundary,
         onFocused = {}, onClick = onClick,
         shape = CircleShape,
         backgroundColor = if (primary) Accent else Color.White.copy(alpha = 0.08f),
