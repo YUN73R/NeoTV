@@ -108,8 +108,20 @@ fun MusicScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    // 播放状态必须是响应式 State：manager.isPlaying 只是瞬时 getter，
+    // 点了播放/暂停不会触发重组，图标就永远不变。这里统一由监听器上报。
+    var isPlaying by remember { mutableStateOf(false) }
     val manager = remember { PlayerManager(context) }
-    DisposableEffect(Unit) { onDispose { manager.release() } }
+    DisposableEffect(manager) {
+        // 顶层常驻监听：播放状态是响应式 State，迷你条图标点击后才会跟着变
+        val raw = manager.addListener(object : PlayerListener {
+            override fun onPlayStateChanged(playing: Boolean) { isPlaying = playing }
+        })
+        onDispose {
+            manager.removeListener(raw)
+            manager.release()
+        }
+    }
 
     var view by remember { mutableStateOf(MusicView.HOME) }
     var keyword by remember { mutableStateOf(TextFieldValue("")) }
@@ -195,8 +207,8 @@ fun MusicScreen(
         playerVisible = true
         showQueue = false
         exitConfirm = false
-        focusManager.clearFocus()
         keyboard?.hide()
+        // 不 clearFocus：全屏播放器会用 playButtonRequester 主动落焦到播放按钮
     }
 
     fun move(delta: Int) {
@@ -456,32 +468,52 @@ fun MusicScreen(
                         Modifier.fillMaxSize().padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context).data(current.coverUrl).crossfade(false).build(),
-                            contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.width(150.dp)) {
-                            Text(current.title, color = OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            Text(current.artist, color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+                        // 封面+歌名+歌词是一个可聚焦热区：按 OK 进全屏（旧项目同款）
+                        // index 0 / total 5，右边四个控制按钮 1..4，整条连成焦点链
+                        FocusableItem(
+                            isFocusTarget = false,
+                            leftBoundary = true, rightBoundary = false,
+                            upBoundary = false, downBoundary = true,
+                            onFocused = {}, onClick = { playerVisible = true },
+                            shape = NovaDimens.ShapeControl,
+                            backgroundColor = Color.Transparent,
+                            focusedBackgroundColor = Color.White.copy(alpha = 0.08f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        ) {
+                            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context).data(current.coverUrl).crossfade(false).build(),
+                                    contentDescription = null, contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.width(130.dp)) {
+                                    Text(current.title, color = OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text(current.artist, color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+                                }
+                                Text(
+                                    miniLyric.ifBlank { "${current.title} - ${current.artist}" },
+                                    color = TextSecondary, fontSize = 12.sp, maxLines = 1,
+                                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                                )
+                            }
                         }
-                        Text(
-                            miniLyric.ifBlank { "${current.title} - ${current.artist}" },
-                            color = TextSecondary, fontSize = 12.sp, maxLines = 1,
-                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                        )
-                        MiniIconButton(R.drawable.ic_skip_back, "上一首", index = 0, total = 4) { move(-1) }
+                        Spacer(Modifier.width(4.dp))
+                        MiniIconButton(R.drawable.ic_skip_back, "上一首", index = 1, total = 5,
+                            upBoundary = false, downBoundary = true) { move(-1) }
                         Spacer(Modifier.width(4.dp))
                         MiniIconButton(
-                            if (manager.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
-                            if (manager.isPlaying) "暂停" else "播放",
-                            index = 1, total = 4, primary = true,
+                            if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                            if (isPlaying) "暂停" else "播放",
+                            index = 2, total = 5, primary = true,
+                            upBoundary = false, downBoundary = true,
                         ) { manager.togglePlayPause() }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton(R.drawable.ic_skip_forward, "下一首", index = 2, total = 4) { move(1) }
+                        MiniIconButton(R.drawable.ic_skip_forward, "下一首", index = 3, total = 5,
+                            upBoundary = false, downBoundary = true) { move(1) }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton(R.drawable.ic_chevron_up, "展开播放器", index = 3, total = 4) { playerVisible = true }
+                        MiniIconButton(R.drawable.ic_chevron_up, "展开播放器", index = 4, total = 5,
+                            upBoundary = false, downBoundary = true) { playerVisible = true }
                     }
                 }
             }
@@ -497,6 +529,7 @@ fun MusicScreen(
                 MusicPlayerView(
                     manager = manager, repository = repository, track = track,
                     queue = playlist, currentIndex = currentIndex,
+                    isPlaying = isPlaying,
                     showQueue = showQueue, onToggleQueue = { showQueue = !showQueue },
                     onSelectTrack = { currentIndex = it; showQueue = false },
                     onNext = { move(1) }, onPrev = { move(-1) },
@@ -650,6 +683,7 @@ private fun MusicPlayerView(
     track: MusicTrack,
     queue: List<MusicTrack>,
     currentIndex: Int,
+    isPlaying: Boolean,
     showQueue: Boolean,
     onToggleQueue: () -> Unit,
     onSelectTrack: (Int) -> Unit,
@@ -664,16 +698,21 @@ private fun MusicPlayerView(
     var lyrics by remember { mutableStateOf<List<LyricLine>>(emptyList()) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember { mutableStateOf(0L) }
-    var playing by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var resolving by remember { mutableStateOf(true) }
     val lyricListState = rememberLazyListState()
+    // 进入全屏播放器时焦点落到播放/暂停按钮，避免一进来没有任何焦点
+    val playButtonRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(220) // 等 AnimatedVisibility 的进入动画和布局完成再请求，否则会丢
+        runCatching { playButtonRequester.requestFocus() }
+    }
     // 唱片匀速旋转：与旧项目一致用 LinearEasing、20 秒一圈，暂停时从当前角度停住，
     // 恢复时接着转。只在图层绘制阶段更新角度，不触发重组。
     // 关键：每圈是「当前角度 + 360」而不是回到 0 再 snap，否则每圈末会有一帧回跳。
     val discRotation = remember { Animatable(0f) }
-    LaunchedEffect(playing) {
-        if (playing) {
+    LaunchedEffect(isPlaying) {
+        if (isPlaying) {
             while (true) {
                 val start = discRotation.value
                 discRotation.animateTo(start + 360f, tween(20000, easing = LinearEasing))
@@ -685,7 +724,6 @@ private fun MusicPlayerView(
 
     DisposableEffect(manager) {
         val raw = manager.addListener(object : PlayerListener {
-            override fun onPlayStateChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onBufferingChanged(buffering: Boolean) { resolving = false }
             override fun onPlaybackEnded() { onNext() }
             override fun onError(message: String) { error = "播放失败：$message" }
@@ -777,22 +815,30 @@ private fun MusicPlayerView(
                 ) {
                     Text(track.album.ifBlank { "单曲" }, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
                     Spacer(Modifier.height(12.dp))
+                    // 唱片：照旧项目 DiscView —— 整个圆盘（外圈+封面+中心孔）作为一个
+                    // 固定正方形整体旋转，clip(CircleShape) 作用在正方形上才是正圆。
+                    // 之前封面用 fillMaxSize 又叠加 clip + graphicsLayer，旋转时裁剪
+                    // 边界跟着变形，所以看起来是椭圆。所有尺寸用绝对值，避免被拉伸。
                     Box(
                         Modifier.size(180.dp).clip(CircleShape)
-                            .background(Color(0xFF2A2A2A)).padding(10.dp),
+                            .background(Color(0xFF1A1A1A)),
                     ) {
                         Box(
                             Modifier.fillMaxSize()
-                                .graphicsLayer { rotationZ = discRotation.value }
-                                .clip(CircleShape).background(SurfaceLight),
+                                .graphicsLayer { rotationZ = discRotation.value },
                         ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current).data(track.coverUrl).crossfade(false).build(),
-                                contentDescription = null, contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
                             Box(
-                                Modifier.align(Alignment.Center).size(38.dp)
+                                Modifier.align(Alignment.Center).size(160.dp)
+                                    .clip(CircleShape).background(SurfaceLight),
+                            ) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current).data(track.coverUrl).crossfade(false).build(),
+                                    contentDescription = null, contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            Box(
+                                Modifier.align(Alignment.Center).size(36.dp)
                                     .clip(CircleShape).background(Color(0xFF1B1B1B)),
                             )
                             Box(
@@ -855,21 +901,41 @@ private fun MusicPlayerView(
             Spacer(Modifier.height(10.dp))
             val ratio = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                MiniIconButton(R.drawable.ic_skip_back, "上一首", index = 0, total = 5) { onPrev() }
+                // 控制条纵向：上键回到收藏/唱片区，下键到底了拦住
+                MiniIconButton(R.drawable.ic_skip_back, "上一首", index = 0, total = 6,
+                    upBoundary = false, downBoundary = true) { onPrev() }
                 Spacer(Modifier.width(6.dp))
                 MiniIconButton(
-                    if (playing) R.drawable.ic_pause else R.drawable.ic_play,
-                    if (playing) "暂停" else "播放",
-                    index = 1, total = 5, primary = true,
+                    if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                    if (isPlaying) "暂停" else "播放",
+                    index = 1, total = 6, primary = true,
+                    upBoundary = false, downBoundary = true,
+                    requester = playButtonRequester,
                 ) { manager.togglePlayPause() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton(R.drawable.ic_skip_forward, "下一首", index = 2, total = 5) { onNext() }
+                MiniIconButton(R.drawable.ic_skip_forward, "下一首", index = 2, total = 6,
+                    upBoundary = false, downBoundary = true) { onNext() }
                 Spacer(Modifier.width(14.dp))
                 Text(formatTime(positionMs), color = TextSecondary, fontSize = 11.sp)
                 Spacer(Modifier.width(8.dp))
-                Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.16f))) {
-                    Box(Modifier.fillMaxWidth(ratio).fillMaxHeight().background(Accent))
+                // 进度条可聚焦：左右键 ±5 秒 seek，成为焦点链一环
+                FocusableItem(
+                    isFocusTarget = false,
+                    leftBoundary = false, rightBoundary = false,
+                    upBoundary = false, downBoundary = true,
+                    onLeftKey = { manager.seekBy(-5000L) },
+                    onRightKey = { manager.seekBy(5000L) },
+                    onFocused = {}, onClick = {},
+                    shape = RoundedCornerShape(6.dp),
+                    backgroundColor = Color.Transparent,
+                    focusedBackgroundColor = Color.White.copy(alpha = 0.10f),
+                    modifier = Modifier.weight(1f).height(18.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).align(Alignment.CenterVertically)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.16f))) {
+                        Box(Modifier.fillMaxWidth(ratio).fillMaxHeight().background(Accent))
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(formatTime(durationMs), color = TextSecondary, fontSize = 11.sp)
@@ -881,9 +947,11 @@ private fun MusicPlayerView(
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton(R.drawable.ic_queue_list, "播放队列", index = 3, total = 5) { onToggleQueue() }
+                MiniIconButton(R.drawable.ic_queue_list, "播放队列", index = 4, total = 6,
+                    upBoundary = false, downBoundary = true) { onToggleQueue() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton(R.drawable.ic_chevron_down, "收起播放器", index = 4, total = 5) { onBack() }
+                MiniIconButton(R.drawable.ic_chevron_down, "收起播放器", index = 5, total = 6,
+                    upBoundary = false, downBoundary = true) { onBack() }
             }
         }
 
@@ -935,6 +1003,7 @@ private fun MiniIconButton(
     primary: Boolean = false,
     upBoundary: Boolean = false,
     downBoundary: Boolean = true,
+    requester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
     FocusableItem(
@@ -942,6 +1011,7 @@ private fun MiniIconButton(
         // 控制条一行五个按钮：只有首尾拦左右，中间必须能横向移动；下键无内容可去
         leftBoundary = index == 0, rightBoundary = index == total - 1,
         upBoundary = upBoundary, downBoundary = downBoundary,
+        requester = requester,
         onFocused = {}, onClick = onClick,
         shape = CircleShape,
         backgroundColor = if (primary) Accent else Color.White.copy(alpha = 0.08f),
