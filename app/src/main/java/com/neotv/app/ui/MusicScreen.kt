@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,6 +32,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -468,13 +471,17 @@ fun MusicScreen(
                             color = TextSecondary, fontSize = 12.sp, maxLines = 1,
                             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                         )
-                        MiniIconButton("◀|", index = 0, total = 4) { move(-1) }
+                        MiniIconButton(R.drawable.ic_skip_back, "上一首", index = 0, total = 4) { move(-1) }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton(if (manager.isPlaying) "Ⅱ" else "▶", index = 1, total = 4, primary = true) { manager.togglePlayPause() }
+                        MiniIconButton(
+                            if (manager.isPlaying) R.drawable.ic_pause else R.drawable.ic_play,
+                            if (manager.isPlaying) "暂停" else "播放",
+                            index = 1, total = 4, primary = true,
+                        ) { manager.togglePlayPause() }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton("|▶", index = 2, total = 4) { move(1) }
+                        MiniIconButton(R.drawable.ic_skip_forward, "下一首", index = 2, total = 4) { move(1) }
                         Spacer(Modifier.width(4.dp))
-                        MiniIconButton("⌄", index = 3, total = 4) { playerVisible = true }
+                        MiniIconButton(R.drawable.ic_chevron_up, "展开播放器", index = 3, total = 4) { playerVisible = true }
                     }
                 }
             }
@@ -661,15 +668,18 @@ private fun MusicPlayerView(
     var error by remember { mutableStateOf<String?>(null) }
     var resolving by remember { mutableStateOf(true) }
     val lyricListState = rememberLazyListState()
-    // 唱片旋转：只在图层绘制阶段更新角度，不触发重组；暂停即停
+    // 唱片匀速旋转：与旧项目一致用 LinearEasing、20 秒一圈，暂停时从当前角度停住，
+    // 恢复时接着转。只在图层绘制阶段更新角度，不触发重组。
+    // 关键：每圈是「当前角度 + 360」而不是回到 0 再 snap，否则每圈末会有一帧回跳。
     val discRotation = remember { Animatable(0f) }
     LaunchedEffect(playing) {
-        discRotation.stop()
         if (playing) {
             while (true) {
-                discRotation.animateTo(360f, tween(9000))
-                discRotation.snapTo(0f)
+                val start = discRotation.value
+                discRotation.animateTo(start + 360f, tween(20000, easing = LinearEasing))
             }
+        } else {
+            discRotation.stop()
         }
     }
 
@@ -739,7 +749,7 @@ private fun MusicPlayerView(
         Column(Modifier.fillMaxSize().padding(24.dp)) {
             // 顶栏：左侧收起，中间标题/歌手（旧项目同款）
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MiniIconButton("⌄", index = 0, total = 1, upBoundary = true, downBoundary = false) { onBack() }
+                MiniIconButton(R.drawable.ic_chevron_down, "收起播放器", index = 0, total = 1, upBoundary = true, downBoundary = false) { onBack() }
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -845,11 +855,15 @@ private fun MusicPlayerView(
             Spacer(Modifier.height(10.dp))
             val ratio = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                MiniIconButton("◀|", index = 0, total = 5) { onPrev() }
+                MiniIconButton(R.drawable.ic_skip_back, "上一首", index = 0, total = 5) { onPrev() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton(if (playing) "Ⅱ" else "▶", index = 1, total = 5, primary = true) { manager.togglePlayPause() }
+                MiniIconButton(
+                    if (playing) R.drawable.ic_pause else R.drawable.ic_play,
+                    if (playing) "暂停" else "播放",
+                    index = 1, total = 5, primary = true,
+                ) { manager.togglePlayPause() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton("|▶", index = 2, total = 5) { onNext() }
+                MiniIconButton(R.drawable.ic_skip_forward, "下一首", index = 2, total = 5) { onNext() }
                 Spacer(Modifier.width(14.dp))
                 Text(formatTime(positionMs), color = TextSecondary, fontSize = 11.sp)
                 Spacer(Modifier.width(8.dp))
@@ -860,11 +874,16 @@ private fun MusicPlayerView(
                 Spacer(Modifier.width(8.dp))
                 Text(formatTime(durationMs), color = TextSecondary, fontSize = 11.sp)
                 Spacer(Modifier.width(12.dp))
-                Text("♪", color = Accent, fontSize = 15.sp)
+                Icon(
+                    painter = painterResource(R.drawable.ic_music_note),
+                    contentDescription = null,
+                    tint = Accent,
+                    modifier = Modifier.size(16.dp),
+                )
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton("≡", index = 3, total = 5) { onToggleQueue() }
+                MiniIconButton(R.drawable.ic_queue_list, "播放队列", index = 3, total = 5) { onToggleQueue() }
                 Spacer(Modifier.width(6.dp))
-                MiniIconButton("⌄", index = 4, total = 5) { onBack() }
+                MiniIconButton(R.drawable.ic_chevron_down, "收起播放器", index = 4, total = 5) { onBack() }
             }
         }
 
@@ -909,7 +928,8 @@ private fun MusicPlayerView(
 
 @Composable
 private fun MiniIconButton(
-    text: String,
+    iconRes: Int,
+    contentDescription: String,
     index: Int,
     total: Int,
     primary: Boolean = false,
@@ -926,10 +946,15 @@ private fun MiniIconButton(
         shape = CircleShape,
         backgroundColor = if (primary) Accent else Color.White.copy(alpha = 0.08f),
         focusedBackgroundColor = Accent,
-        modifier = Modifier.size(28.dp),
+        modifier = Modifier.size(30.dp),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(if (primary) 16.dp else 15.dp),
+            )
         }
     }
 }
