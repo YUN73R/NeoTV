@@ -91,7 +91,7 @@ import com.neotv.app.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class MusicView { HOME, RESULTS, CHART, FAVORITES }
+private enum class MusicView { HOME, SEARCH, CHART }
 private val RANK_CARDS = listOf(62 to "飙升榜", 26 to "热歌榜")
 
 /**
@@ -133,7 +133,6 @@ fun MusicScreen(
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var miniLyric by remember { mutableStateOf("") }
-    var favoriteVersion by remember { mutableIntStateOf(0) }
 
     var playlist by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var currentIndex by remember { mutableIntStateOf(-1) }
@@ -142,8 +141,9 @@ fun MusicScreen(
     var exitConfirm by remember { mutableStateOf(false) }
 
     val firstItemRequester = remember { FocusRequester() }
-    val inputRequester = remember { FocusRequester() }
-    val favRequester = remember { FocusRequester() }
+    val searchInputRequester = remember { FocusRequester() }
+    val searchEntryRequester = remember { FocusRequester() }
+    val queueButtonRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val homeListState = rememberLazyListState()
@@ -171,7 +171,7 @@ fun MusicScreen(
         loading = false
     }
     LaunchedEffect(keyword.text) {
-        if (view != MusicView.RESULTS) return@LaunchedEffect
+        if (view != MusicView.SEARCH) return@LaunchedEffect
         val kw = keyword.text.trim()
         if (kw.isBlank()) { songs = emptyList(); return@LaunchedEffect }
         loading = true
@@ -180,17 +180,17 @@ fun MusicScreen(
         loading = false
     }
     LaunchedEffect(view) {
-        when (view) {
-            MusicView.CHART -> {
-                loading = true
-                songs = repository.chart(RANK_CARDS.firstOrNull { it.second == chartTitle }?.first ?: 27)
-                loading = false
-            }
-            MusicView.FAVORITES -> {
-                favoriteVersion++
-                songs = store.musicFavorites
-            }
-            else -> Unit
+        if (view == MusicView.CHART) {
+            loading = true
+            songs = repository.chart(RANK_CARDS.firstOrNull { it.second == chartTitle }?.first ?: 27)
+            loading = false
+        }
+    }
+    // 进入搜索页时把焦点落到输入框
+    LaunchedEffect(view) {
+        if (view == MusicView.SEARCH) {
+            delay(200)
+            runCatching { searchInputRequester.requestFocus() }
         }
     }
     LaunchedEffect(message) {
@@ -241,69 +241,40 @@ fun MusicScreen(
         )
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
         Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 16.dp)) {
-            // 顶部：搜索胶囊 + 收藏入口（旧项目这里是搜索 + 登录）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                var inputFocused by remember { mutableStateOf(false) }
-                Row(
-                    Modifier.weight(1f).height(40.dp)
-                        .clip(RoundedCornerShape(23.dp))
-                        .background(Surface.copy(alpha = 0.92f))
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("🔍", color = if (inputFocused) Accent else TextSecondary, fontSize = 15.sp)
-                    Spacer(Modifier.width(10.dp))
-                    BasicTextField(
-                        value = keyword,
-                        onValueChange = {
-                            keyword = it
-                            view = if (it.text.isBlank()) MusicView.HOME else MusicView.RESULTS
+            // 顶部搜索入口只在首页显示；搜索页/榜单页有自己的顶部栏
+            if (view == MusicView.HOME) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FocusableItem(
+                        isFocusTarget = false,
+                        // 顶部唯一的焦点项：左右上拦住，下键放行到新歌列表
+                        leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
+                        requester = searchEntryRequester,
+                        onFocused = {},
+                        onClick = {
+                            keyword = TextFieldValue("")
+                            songs = emptyList()
+                            view = MusicView.SEARCH
                         },
-                        singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(color = OnSurface, fontSize = 14.sp),
-                        cursorBrush = SolidColor(Accent),
-                        modifier = Modifier.weight(1f)
-                            .focusRequester(inputRequester)
-                            .focusable()
-                            .onFocusChanged { inputFocused = it.isFocused }
-                            .onPreviewKeyEvent { event ->
-                                if (event.type == KeyEventType.KeyDown &&
-                                    event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
-                                    (songs.isNotEmpty() || newSongs.isNotEmpty())
-                                ) {
-                                    keyboard?.hide()
-                                    runCatching { firstItemRequester.requestFocus() }
-                                    true
-                                } else if (event.type == KeyEventType.KeyDown &&
-                                    event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT &&
-                                    keyword.text.isEmpty()
-                                ) {
-                                    // 空关键词时右键没有光标可移动，直接跳到「收藏」
-                                    runCatching { favRequester.requestFocus() }
-                                    true
-                                } else false
-                            },
-                        decorationBox = { inner ->
-                            if (keyword.text.isEmpty()) Text("搜索歌曲、歌手", color = TextSecondary, fontSize = 13.5.sp)
-                            inner()
-                        },
-                    )
+                        shape = RoundedCornerShape(23.dp),
+                        backgroundColor = Surface.copy(alpha = 0.92f),
+                        focusedBackgroundColor = SurfaceLight,
+                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                    ) { active ->
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_search),
+                                contentDescription = "搜索",
+                                tint = if (active) Accent else TextSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text("搜索歌曲、歌手", color = TextSecondary, fontSize = 13.5.sp)
+                        }
+                    }
                 }
-                Spacer(Modifier.width(10.dp))
-                FocusableItem(
-                    isFocusTarget = false,
-                    // 左侧是搜索框、下面是正片列表：左/下要能离开，只有右和上拦住
-                    leftBoundary = false, rightBoundary = true, upBoundary = true, downBoundary = false,
-                    requester = favRequester,
-                    onFocused = {},
-                    onClick = {
-                        view = if (view == MusicView.FAVORITES) MusicView.HOME else MusicView.FAVORITES
-                    },
-                    shape = NovaDimens.ShapeControl,
-                    backgroundColor = if (view == MusicView.FAVORITES) Accent else SurfaceLight.copy(alpha = 0.92f),
-                    focusedBackgroundColor = Accent,
-                    modifier = Modifier.height(40.dp),
-                ) { Text("♥ 收藏", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp)) }
             }
             if (exitConfirm) {
                 Spacer(Modifier.height(6.dp))
@@ -369,17 +340,26 @@ fun MusicScreen(
                             }
                         }
                     }
-                    MusicView.CHART, MusicView.RESULTS, MusicView.FAVORITES -> {
+                    MusicView.SEARCH -> {
+                        MusicSearchView(
+                            keyword = keyword,
+                            onKeywordChange = { keyword = it },
+                            loading = loading,
+                            songs = songs,
+                            inputRequester = searchInputRequester,
+                            firstItemRequester = firstItemRequester,
+                            onBack = { view = MusicView.HOME },
+                            onPlay = { playIn(songs, it) },
+                            playingId = if (currentIndex >= 0) playlist.getOrNull(currentIndex)?.id else null,
+                        )
+                    }
+                    MusicView.CHART -> {
                         Column(Modifier.fillMaxSize()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FocusableItem(
                                     isFocusTarget = false,
                                     leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
-                                    onFocused = {},
-                                    onClick = {
-                                        if (view == MusicView.RESULTS) keyword = TextFieldValue("")
-                                        view = MusicView.HOME
-                                    },
+                                    onFocused = {}, onClick = { view = MusicView.HOME },
                                     shape = NovaDimens.ShapeControl,
                                     backgroundColor = Color.White.copy(alpha = 0.08f),
                                     focusedBackgroundColor = Accent,
@@ -387,17 +367,10 @@ fun MusicScreen(
                                 ) { Text("‹ 返回音乐首页", color = Color.White, fontSize = 11.5.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp)) }
                                 Spacer(Modifier.width(12.dp))
-                                Text(
-                                    when (view) {
-                                        MusicView.CHART -> chartTitle
-                                        MusicView.FAVORITES -> "我的收藏"
-                                        else -> "“${keyword.text}”的搜索结果"
-                                    },
-                                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                                )
+                                Text(chartTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(12.dp))
-                            if (view == MusicView.CHART && songs.isNotEmpty()) {
+                            if (songs.isNotEmpty()) {
                                 Text("每日更新 · ${songs.size} 首歌曲上榜", color = TextSecondary, fontSize = 12.sp)
                                 Spacer(Modifier.height(3.dp))
                                 Text("QQ音乐榜单 · 前 ${songs.size} 首", color = TextSecondary.copy(alpha = 0.78f), fontSize = 11.5.sp)
@@ -420,8 +393,7 @@ fun MusicScreen(
                                 }
                             } else if (songs.isEmpty()) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Text(if (view == MusicView.FAVORITES) "还没有收藏的歌曲，播放时点收藏即可加入" else "没有找到歌曲",
-                                        color = TextSecondary, fontSize = 13.5.sp)
+                                    Text("没有找到歌曲", color = TextSecondary, fontSize = 13.5.sp)
                                 }
                             } else {
                                 val listState = rememberLazyListState()
@@ -436,9 +408,7 @@ fun MusicScreen(
                                             song = item, index = index,
                                             requester = if (index == 0) firstItemRequester else null,
                                             playing = currentIndex >= 0 && playlist.getOrNull(currentIndex)?.id == item.id,
-                                            isFavorite = store.isMusicFavorite(item.id),
                                             onPlay = { playIn(songs, index) },
-                                            onFavorite = { store.toggleMusicFavorite(item); favoriteVersion++ },
                                         )
                                     }
                                 }
@@ -535,9 +505,105 @@ fun MusicScreen(
                     onNext = { move(1) }, onPrev = { move(-1) },
                     onBack = { handleBack() },
                     onLyricChanged = { miniLyric = it },
-                    isFavorite = store.isMusicFavorite(track.id),
-                    onToggleFavorite = { store.toggleMusicFavorite(track); favoriteVersion++ },
+                    queueButtonRequester = queueButtonRequester,
                 )
+            }
+        }
+    }
+}
+
+/** 独立搜索页：顶部输入框 + 结果列表（旧项目 Search 页面同款） */
+@Composable
+private fun MusicSearchView(
+    keyword: TextFieldValue,
+    onKeywordChange: (TextFieldValue) -> Unit,
+    loading: Boolean,
+    songs: List<MusicTrack>,
+    inputRequester: FocusRequester,
+    firstItemRequester: FocusRequester,
+    onBack: () -> Unit,
+    onPlay: (Int) -> Unit,
+    playingId: String?,
+) {
+    var inputFocused by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    Column(Modifier.fillMaxSize()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FocusableItem(
+                isFocusTarget = false,
+                leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
+                onFocused = {}, onClick = onBack,
+                shape = NovaDimens.ShapeControl,
+                backgroundColor = Color.White.copy(alpha = 0.08f),
+                focusedBackgroundColor = Accent,
+                modifier = Modifier.height(32.dp),
+            ) { Text("‹ 返回", color = Color.White, fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 12.dp)) }
+            Spacer(Modifier.width(12.dp))
+            Row(
+                Modifier.weight(1f).height(40.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (inputFocused) SurfaceLight else Surface.copy(alpha = 0.92f))
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painter = painterResource(R.drawable.ic_search), contentDescription = "搜索",
+                    tint = if (inputFocused) Accent else TextSecondary, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(10.dp))
+                BasicTextField(
+                    value = keyword,
+                    onValueChange = onKeywordChange,
+                    singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = OnSurface, fontSize = 14.sp),
+                    cursorBrush = SolidColor(Accent),
+                    modifier = Modifier.weight(1f)
+                        .focusRequester(inputRequester).focusable()
+                        .onFocusChanged { inputFocused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
+                                songs.isNotEmpty()
+                            ) {
+                                keyboard?.hide()
+                                runCatching { firstItemRequester.requestFocus() }
+                                true
+                            } else false
+                        },
+                    decorationBox = { inner ->
+                        if (keyword.text.isEmpty()) Text("搜索歌曲、歌手", color = TextSecondary, fontSize = 13.5.sp)
+                        inner()
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+        when {
+            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("搜索中…", color = TextSecondary, fontSize = 13.sp)
+            }
+            keyword.text.isBlank() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("输入歌曲名或歌手名开始搜索", color = TextSecondary, fontSize = 14.sp)
+            }
+            songs.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("没有找到相关结果", color = TextSecondary, fontSize = 14.sp)
+            }
+            else -> {
+                Text("共找到 ${songs.size} 首相关歌曲", color = TextSecondary, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    itemsIndexed(songs) { index, item ->
+                        MusicSongRow(
+                            song = item, index = index,
+                            requester = if (index == 0) firstItemRequester else null,
+                            playing = playingId == item.id,
+                            onPlay = { onPlay(index) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -633,9 +699,7 @@ private fun MusicSongRow(
     index: Int,
     requester: FocusRequester?,
     playing: Boolean,
-    isFavorite: Boolean,
     onPlay: () -> Unit,
-    onFavorite: () -> Unit,
 ) {
     FocusableItem(
         isFocusTarget = false,
@@ -644,7 +708,6 @@ private fun MusicSongRow(
         requester = requester,
         onFocused = {},
         onClick = onPlay,
-        onMenuKey = onFavorite,
         shape = NovaDimens.ShapeControl,
         backgroundColor = if (playing) Accent.copy(alpha = 0.14f) else Surface.copy(alpha = 0.72f),
         focusedBackgroundColor = SurfaceLight,
@@ -669,7 +732,6 @@ private fun MusicSongRow(
                 Text(listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" · "),
                     color = TextSecondary, fontSize = 12.sp, maxLines = 1)
             }
-            if (isFavorite) Text("♥", color = Accent, fontSize = 14.sp, modifier = Modifier.padding(end = 10.dp))
             Text(song.durationText, color = TextSecondary, fontSize = 12.sp)
         }
     }
@@ -691,8 +753,7 @@ private fun MusicPlayerView(
     onPrev: () -> Unit,
     onBack: () -> Unit,
     onLyricChanged: (String) -> Unit,
-    isFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
+    queueButtonRequester: FocusRequester,
 ) {
     var source by remember { mutableStateOf<MusicPlaySource?>(null) }
     var lyrics by remember { mutableStateOf<List<LyricLine>>(emptyList()) }
@@ -706,6 +767,28 @@ private fun MusicPlayerView(
     LaunchedEffect(Unit) {
         delay(220) // 等 AnimatedVisibility 的进入动画和布局完成再请求，否则会丢
         runCatching { playButtonRequester.requestFocus() }
+    }
+
+    // 播放队列焦点：打开时落焦到当前歌曲，关闭后焦点回到队列按钮
+    val queueListState = rememberLazyListState()
+    val currentSongRequester = remember { FocusRequester() }
+    var queueWasShown by remember { mutableStateOf(false) }
+    LaunchedEffect(showQueue) {
+        if (showQueue) {
+            queueWasShown = true
+            delay(220) // 等 AnimatedVisibility 进入动画完成
+            // 先把当前歌曲滚到可见，再逐帧重试落焦（LazyColumn 项要组合出来才能聚焦）
+            runCatching { queueListState.scrollToItem(currentIndex.coerceAtLeast(0)) }
+            repeat(12) {
+                delay(40)
+                if (runCatching { currentSongRequester.requestFocus() }.isSuccess) return@repeat
+            }
+        } else if (queueWasShown) {
+            // 从打开状态关闭：把焦点交回队列按钮，避免留下无焦点状态
+            queueWasShown = false
+            delay(180) // 等退出动画完成
+            runCatching { queueButtonRequester.requestFocus() }
+        }
     }
     // 唱片匀速旋转：与旧项目一致用 LinearEasing、20 秒一圈，暂停时从当前角度停住，
     // 恢复时接着转。只在图层绘制阶段更新角度，不触发重组。
@@ -847,17 +930,6 @@ private fun MusicPlayerView(
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
-                    FocusableItem(
-                        isFocusTarget = false,
-                        leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
-                        onFocused = {}, onClick = onToggleFavorite,
-                        shape = NovaDimens.ShapeControl,
-                        backgroundColor = if (isFavorite) Accent.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
-                        focusedBackgroundColor = Accent,
-                        modifier = Modifier.height(30.dp),
-                    ) { Text(if (isFavorite) "♥ 已收藏" else "♡ 收藏这首歌", color = Color.White, fontSize = 11.5.sp,
-                        modifier = Modifier.padding(horizontal = 11.dp)) }
                 }
                 Spacer(Modifier.width(28.dp))
 
@@ -918,14 +990,14 @@ private fun MusicPlayerView(
                 Spacer(Modifier.width(14.dp))
                 Text(formatTime(positionMs), color = TextSecondary, fontSize = 11.sp)
                 Spacer(Modifier.width(8.dp))
-                // 进度条可聚焦：左右键 ±5 秒 seek，成为焦点链一环
+                // 进度条可聚焦：左右键要放行、让焦点能走到队列/收起，
+                // 所以 seek 改到确定键（+10 秒）和菜单键（-10 秒），不能被左右回调吞掉
                 FocusableItem(
                     isFocusTarget = false,
                     leftBoundary = false, rightBoundary = false,
                     upBoundary = false, downBoundary = true,
-                    onLeftKey = { manager.seekBy(-5000L) },
-                    onRightKey = { manager.seekBy(5000L) },
-                    onFocused = {}, onClick = {},
+                    onFocused = {}, onClick = { manager.seekBy(10_000L) },
+                    onMenuKey = { manager.seekBy(-10_000L) },
                     shape = RoundedCornerShape(6.dp),
                     backgroundColor = Color.Transparent,
                     focusedBackgroundColor = Color.White.copy(alpha = 0.10f),
@@ -948,7 +1020,8 @@ private fun MusicPlayerView(
                 )
                 Spacer(Modifier.width(6.dp))
                 MiniIconButton(R.drawable.ic_queue_list, "播放队列", index = 4, total = 6,
-                    upBoundary = false, downBoundary = true) { onToggleQueue() }
+                    upBoundary = false, downBoundary = true,
+                    requester = queueButtonRequester) { onToggleQueue() }
                 Spacer(Modifier.width(6.dp))
                 MiniIconButton(R.drawable.ic_chevron_down, "收起播放器", index = 5, total = 6,
                     upBoundary = false, downBoundary = true) { onBack() }
@@ -968,17 +1041,24 @@ private fun MusicPlayerView(
             ) {
                 Text("播放队列", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(10.dp))
-                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    state = queueListState,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     itemsIndexed(queue) { index, item ->
                         FocusableItem(
                             isFocusTarget = false,
+                            // 四向陷焦：队列是浮层，焦点只能在列表内上下移动
                             leftBoundary = true, rightBoundary = true,
                             upBoundary = index == 0, downBoundary = index == queue.lastIndex,
+                            requester = if (index == currentIndex) currentSongRequester else null,
                             onFocused = {}, onClick = { onSelectTrack(index) },
                             shape = NovaDimens.ShapeControl,
                             backgroundColor = if (index == currentIndex) Accent.copy(alpha = 0.24f) else Color.Transparent,
                             focusedBackgroundColor = SurfaceLight,
-                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
                         ) { active ->
                             Column(Modifier.fillMaxSize().padding(horizontal = 12.dp),
                                 verticalArrangement = Arrangement.Center) {
