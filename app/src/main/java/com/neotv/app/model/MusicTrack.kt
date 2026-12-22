@@ -18,6 +18,24 @@ data class MusicTrack(
             "%02d:%02d".format(durationSec / 60, durationSec % 60)
 }
 
+/** 榜单概览：QQ 音乐 GetAll 返回的真实榜单 */
+data class MusicRank(
+    val topId: Int,
+    val title: String,
+    val coverUrl: String,
+    val listenNum: Long = 0L,
+    val updateTime: String = "",
+    val songs: List<MusicTrack> = emptyList(),
+) {
+    val listenText: String
+        get() = when {
+            listenNum >= 100_000_000 -> String.format("%.1f亿", listenNum / 100_000_000f)
+            listenNum >= 10_000 -> "${listenNum / 10_000}万"
+            listenNum > 0 -> "$listenNum"
+            else -> ""
+        }
+}
+
 /** 播放地址解析结果 */
 data class MusicPlaySource(
     val url: String,

@@ -76,6 +76,7 @@ import com.neotv.app.data.AppStore
 import com.neotv.app.data.MusicRepository
 import com.neotv.app.model.LyricLine
 import com.neotv.app.model.MusicPlaySource
+import com.neotv.app.model.MusicRank
 import com.neotv.app.model.MusicTrack
 import com.neotv.app.player.PlayerListener
 import com.neotv.app.player.PlayerManager
@@ -92,7 +93,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class MusicView { HOME, SEARCH, CHART }
-private val RANK_CARDS = listOf(62 to "飙升榜", 26 to "热歌榜")
 
 /**
  * 音乐系统（布局参考旧项目）：
@@ -126,10 +126,10 @@ fun MusicScreen(
     var view by remember { mutableStateOf(MusicView.HOME) }
     var keyword by remember { mutableStateOf(TextFieldValue("")) }
     var newSongs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
-    var hotSongs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
-    var riseSongs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var ranks by remember { mutableStateOf<List<MusicRank>>(emptyList()) }
     var songs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
-    var chartTitle by remember { mutableStateOf("新歌榜") }
+    var chartTitle by remember { mutableStateOf("飙升榜") }
+    var chartTopId by remember { mutableIntStateOf(62) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var miniLyric by remember { mutableStateOf("") }
@@ -165,9 +165,8 @@ fun MusicScreen(
 
     LaunchedEffect(Unit) {
         loading = true
-        newSongs = repository.chart(27)
-        riseSongs = repository.chart(62)
-        hotSongs = repository.chart(26)
+        newSongs = repository.chart(27)          // 新歌速递
+        ranks = repository.topList().take(6)     // 真实榜单（巅峰榜前 6 个）
         loading = false
     }
     LaunchedEffect(keyword.text) {
@@ -182,7 +181,7 @@ fun MusicScreen(
     LaunchedEffect(view) {
         if (view == MusicView.CHART) {
             loading = true
-            songs = repository.chart(RANK_CARDS.firstOrNull { it.second == chartTitle }?.first ?: 27)
+            songs = repository.chart(chartTopId)
             loading = false
         }
     }
@@ -220,10 +219,15 @@ fun MusicScreen(
         when {
             showQueue -> showQueue = false
             playerVisible -> { playerVisible = false; manager.pause() }
+            view != MusicView.HOME -> {
+                // 子页面（搜索/榜单）用返回键回首页，不设退出确认
+                view = MusicView.HOME
+                keyboard?.hide()
+                uiScope.launch { delay(120); runCatching { searchEntryRequester.requestFocus() } }
+            }
             exitConfirm -> { manager.pause(); onBack() }
             else -> {
                 exitConfirm = true
-                focusManager.clearFocus()
                 keyboard?.hide()
             }
         }
@@ -276,10 +280,6 @@ fun MusicScreen(
                     }
                 }
             }
-            if (exitConfirm) {
-                Spacer(Modifier.height(6.dp))
-                Text("再按一次返回退出音乐", color = Accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            }
             Spacer(Modifier.height(16.dp))
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -319,19 +319,23 @@ fun MusicScreen(
                                 item {
                                     MusicSectionTitle("排行榜")
                                     Spacer(Modifier.height(10.dp))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                        RANK_CARDS.forEachIndexed { cardIndex, (topId, title) ->
-                                            val list = if (topId == 62) riseSongs else hotSongs
-                                            MusicRankCard(
-                                                title = title,
-                                                songs = list,
-                                                modifier = Modifier.weight(1f),
-                                                index = cardIndex,
-                                                total = RANK_CARDS.size,
-                                                onFocused = { scrollRankIntoView() },
-                                                onClick = { chartTitle = title; view = MusicView.CHART },
-                                            )
+                                    // 真实榜单：两列网格，封面/标题/播放量/前3首都来自接口
+                                    ranks.chunked(2).forEach { row ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                            row.forEach { rank ->
+                                                MusicRankCard(
+                                                    rank = rank,
+                                                    modifier = Modifier.weight(1f),
+                                                    onFocused = { scrollRankIntoView() },
+                                                    onClick = {
+                                                        chartTopId = rank.topId
+                                                        chartTitle = rank.title
+                                                        view = MusicView.CHART
+                                                    },
+                                                )
+                                            }
                                         }
+                                        Spacer(Modifier.height(12.dp))
                                     }
                                     // 卡片获焦会放大 4%，bringIntoView 只按未放大的边界滚动，
                                     // 留出这段空间才能让放大后的卡片底边完整落在屏幕内
@@ -348,7 +352,6 @@ fun MusicScreen(
                             songs = songs,
                             inputRequester = searchInputRequester,
                             firstItemRequester = firstItemRequester,
-                            onBack = { view = MusicView.HOME },
                             onPlay = { playIn(songs, it) },
                             playingId = if (currentIndex >= 0) playlist.getOrNull(currentIndex)?.id else null,
                         )
@@ -356,17 +359,6 @@ fun MusicScreen(
                     MusicView.CHART -> {
                         Column(Modifier.fillMaxSize()) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                FocusableItem(
-                                    isFocusTarget = false,
-                                    leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
-                                    onFocused = {}, onClick = { view = MusicView.HOME },
-                                    shape = NovaDimens.ShapeControl,
-                                    backgroundColor = Color.White.copy(alpha = 0.08f),
-                                    focusedBackgroundColor = Accent,
-                                    modifier = Modifier.height(28.dp),
-                                ) { Text("‹ 返回音乐首页", color = Color.White, fontSize = 11.5.sp,
-                                    modifier = Modifier.padding(horizontal = 12.dp)) }
-                                Spacer(Modifier.width(12.dp))
                                 Text(chartTitle, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
                             Spacer(Modifier.height(12.dp))
@@ -489,6 +481,18 @@ fun MusicScreen(
             }
         }
 
+        // 二次返回提示：与直播页一致的底部黑色胶囊，不再插在顶部顶动布局
+        if (exitConfirm && !playerVisible) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = 68.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.76f))
+                    .padding(horizontal = 22.dp, vertical = 9.dp),
+            ) {
+                Text("再按一次退出音乐", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
         AnimatedVisibility(
             visible = playerVisible,
             enter = fadeIn(tween(220)),
@@ -521,7 +525,6 @@ private fun MusicSearchView(
     songs: List<MusicTrack>,
     inputRequester: FocusRequester,
     firstItemRequester: FocusRequester,
-    onBack: () -> Unit,
     onPlay: (Int) -> Unit,
     playingId: String?,
 ) {
@@ -529,19 +532,8 @@ private fun MusicSearchView(
     val keyboard = LocalSoftwareKeyboardController.current
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            FocusableItem(
-                isFocusTarget = false,
-                leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
-                onFocused = {}, onClick = onBack,
-                shape = NovaDimens.ShapeControl,
-                backgroundColor = Color.White.copy(alpha = 0.08f),
-                focusedBackgroundColor = Accent,
-                modifier = Modifier.height(32.dp),
-            ) { Text("‹ 返回", color = Color.White, fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 12.dp)) }
-            Spacer(Modifier.width(12.dp))
             Row(
-                Modifier.weight(1f).height(40.dp)
+                Modifier.fillMaxWidth().height(40.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(if (inputFocused) SurfaceLight else Surface.copy(alpha = 0.92f))
                     .padding(horizontal = 14.dp),
@@ -655,17 +647,14 @@ private fun MusicCoverCard(
 
 @Composable
 private fun MusicRankCard(
-    title: String,
-    songs: List<MusicTrack>,
+    rank: MusicRank,
     modifier: Modifier = Modifier,
-    index: Int,
-    total: Int,
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     FocusableItem(
         isFocusTarget = false,
-        leftBoundary = index == 0, rightBoundary = index == total - 1,
+        leftBoundary = false, rightBoundary = false,
         upBoundary = false, downBoundary = true,
         onFocused = onFocused, onClick = onClick,
         shape = RoundedCornerShape(12.dp),
@@ -673,21 +662,35 @@ private fun MusicRankCard(
         focusedBackgroundColor = SurfaceLight,
         modifier = modifier.height(164.dp),
     ) {
-        Column(Modifier.fillMaxSize().padding(14.dp)) {
-            Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text("每日更新 · ${songs.size} 首", color = TextSecondary, fontSize = 11.5.sp)
-            Spacer(Modifier.height(10.dp))
-            songs.take(3).forEachIndexed { index, song ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${index + 1}", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier.width(18.dp))
-                    Text(song.title, color = OnSurface, fontSize = 12.5.sp, maxLines = 1,
-                        modifier = Modifier.weight(1f))
-                    Text(song.artist, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
-                        modifier = Modifier.padding(start = 8.dp))
+        Row(Modifier.fillMaxSize().padding(12.dp)) {
+            // 左侧：榜单封面（真实接口图）
+            AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current).data(rank.coverUrl).crossfade(false).build(),
+                contentDescription = rank.title, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).background(SurfaceLight),
+            )
+            Spacer(Modifier.width(12.dp))
+            // 右侧：真实标题 + 播放量 + 前 3 首
+            Column(Modifier.weight(1f)) {
+                Text(rank.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                val meta = listOfNotNull(
+                    rank.updateTime.takeIf { it.isNotBlank() },
+                    rank.listenText.takeIf { it.isNotBlank() }?.let { "$it 播放" },
+                ).joinToString(" · ")
+                if (meta.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(meta, color = TextSecondary, fontSize = 10.5.sp, maxLines = 1)
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
+                rank.songs.take(3).forEachIndexed { index, song ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${index + 1}", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(15.dp))
+                        Text(song.title, color = OnSurface, fontSize = 11.5.sp, maxLines = 1,
+                            modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
             }
         }
     }

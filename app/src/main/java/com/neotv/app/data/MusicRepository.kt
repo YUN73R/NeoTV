@@ -5,6 +5,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.neotv.app.model.LyricLine
 import com.neotv.app.model.MusicPlaySource
+import com.neotv.app.model.MusicRank
 import com.neotv.app.model.MusicTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -137,6 +138,45 @@ class MusicRepository {
                 durationSec = 0, mid = "", rank = s.get("rank")?.asInt ?: 0,
             )
         }.getOrNull() }
+    }
+
+    /**
+     * 真实榜单列表（旧项目 GetAll）：巅峰榜里的飙升/热歌/新歌等，
+     * 每个带封面、标题、播放量、前 3 首歌。避免硬编码 topId 和自造标题。
+     */
+    suspend fun topList(): List<MusicRank> = withContext(Dispatchers.IO) {
+        val root = qqGet("req_0" to req("music.musicToplist.Toplist", "GetAll", JsonObject()))
+        val groups = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
+            ?.getAsJsonArray("group") ?: return@withContext emptyList()
+        val result = mutableListOf<MusicRank>()
+        groups.forEach { g ->
+            g.asJsonObject.getAsJsonArray("toplist")?.forEach { el ->
+                val o = el.asJsonObject
+                runCatching {
+                    val topId = o.get("topId")?.asInt ?: return@runCatching
+                    val title = o.str("title").ifBlank { return@runCatching }
+                    val cover = (o.str("frontPicUrl").ifBlank { o.str("mbFrontPicUrl") })
+                        .replace("http://", "https://") // Android 9+ 默认禁明文 http
+                    val songs = (o.getAsJsonArray("song") ?: return@runCatching).mapNotNull { s ->
+                        runCatching {
+                            val so = s.asJsonObject
+                            val id = so.get("songId")?.asString ?: return@runCatching null
+                            MusicTrack(
+                                id = id, title = so.str("title"), artist = so.str("singerName"),
+                                coverUrl = so.str("cover").replace("http://", "https://"),
+                                rank = so.get("rank")?.asInt ?: 0,
+                            )
+                        }.getOrNull()
+                    }
+                    result += MusicRank(
+                        topId = topId, title = title, coverUrl = cover,
+                        listenNum = o.get("listenNum")?.asLong ?: 0L,
+                        updateTime = o.str("updateTime"), songs = songs,
+                    )
+                }
+            }
+        }
+        result
     }
 
     /** QQ 音乐歌词（游客态可得完整歌词，包括 VIP 歌曲） */
