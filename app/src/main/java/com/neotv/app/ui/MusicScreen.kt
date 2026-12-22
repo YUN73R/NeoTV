@@ -86,7 +86,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class MusicView { HOME, RESULTS, CHART, FAVORITES }
-private val RANK_CARDS = listOf(27 to "新歌榜", 26 to "热歌榜")
+private val RANK_CARDS = listOf(62 to "飙升榜", 26 to "热歌榜")
 
 /**
  * 音乐系统（布局参考旧项目）：
@@ -109,10 +109,12 @@ fun MusicScreen(
     var keyword by remember { mutableStateOf(TextFieldValue("")) }
     var newSongs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var hotSongs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
+    var riseSongs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var songs by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
     var chartTitle by remember { mutableStateOf("新歌榜") }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var miniLyric by remember { mutableStateOf("") }
     var favoriteVersion by remember { mutableIntStateOf(0) }
 
     var playlist by remember { mutableStateOf<List<MusicTrack>>(emptyList()) }
@@ -129,6 +131,7 @@ fun MusicScreen(
     LaunchedEffect(Unit) {
         loading = true
         newSongs = repository.chart(27)
+        riseSongs = repository.chart(62)
         hotSongs = repository.chart(26)
         loading = false
     }
@@ -145,7 +148,7 @@ fun MusicScreen(
         when (view) {
             MusicView.CHART -> {
                 loading = true
-                songs = repository.chart(if (chartTitle == "热歌榜") 26 else 27)
+                songs = repository.chart(RANK_CARDS.firstOrNull { it.second == chartTitle }?.first ?: 27)
                 loading = false
             }
             MusicView.FAVORITES -> {
@@ -193,14 +196,15 @@ fun MusicScreen(
     BackHandler { handleBack() }
 
     Box(modifier.fillMaxSize().background(Brush.verticalGradient(listOf(BackgroundTop, Background)))) {
-        // 背景装饰：右上主题色柔光，呼应旧项目的音乐背景图
+        // 旧项目同款音乐背景图：铺满并压暗，让文字与卡片保持可读
         Image(
-            painter = androidx.compose.ui.res.painterResource(R.drawable.splash_start),
+            painter = androidx.compose.ui.res.painterResource(R.drawable.music_background),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            alpha = 0.06f,
+            alpha = 0.62f,
             modifier = Modifier.fillMaxSize(),
         )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
         Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = 16.dp)) {
             // 顶部：搜索胶囊 + 收藏入口（旧项目这里是搜索 + 登录）
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -297,7 +301,7 @@ fun MusicScreen(
                                     Spacer(Modifier.height(10.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                         RANK_CARDS.forEach { (topId, title) ->
-                                            val list = if (topId == 27) newSongs else hotSongs
+                                            val list = if (topId == 62) riseSongs else hotSongs
                                             MusicRankCard(
                                                 title = title,
                                                 songs = list,
@@ -318,8 +322,8 @@ fun MusicScreen(
                                     leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
                                     onFocused = {},
                                     onClick = {
-                                        view = MusicView.HOME
                                         if (view == MusicView.RESULTS) keyword = TextFieldValue("")
+                                        view = MusicView.HOME
                                     },
                                     shape = NovaDimens.ShapeControl,
                                     backgroundColor = Color.White.copy(alpha = 0.08f),
@@ -338,6 +342,23 @@ fun MusicScreen(
                                 )
                             }
                             Spacer(Modifier.height(12.dp))
+                            if (view == MusicView.CHART && songs.isNotEmpty()) {
+                                Text("每日更新 · ${songs.size} 首歌曲上榜", color = TextSecondary, fontSize = 12.sp)
+                                Spacer(Modifier.height(3.dp))
+                                Text("QQ音乐榜单 · 前 ${songs.size} 首", color = TextSecondary.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                                Spacer(Modifier.height(10.dp))
+                                FocusableItem(
+                                    isFocusTarget = false,
+                                    leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
+                                    onFocused = {}, onClick = { playIn(songs, 0) },
+                                    shape = RoundedCornerShape(18.dp),
+                                    backgroundColor = Accent,
+                                    focusedBackgroundColor = Accent.copy(alpha = 0.82f),
+                                    modifier = Modifier.height(36.dp),
+                                ) { Text("▶ 播放全部", color = Color.White, fontSize = 12.5.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp)) }
+                                Spacer(Modifier.height(12.dp))
+                            }
                             if (loading) {
                                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Text("正在加载…", color = TextSecondary, fontSize = 13.sp)
@@ -389,38 +410,31 @@ fun MusicScreen(
                         Box(Modifier.fillMaxWidth(0.2f).fillMaxHeight().background(Accent))
                     }
                     Row(
-                        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                        Modifier.fillMaxSize().padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AsyncImage(
                             model = ImageRequest.Builder(context).data(current.coverUrl).crossfade(false).build(),
                             contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(6.dp)),
+                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(6.dp)),
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(current.title, color = OnSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.width(150.dp)) {
+                            Text(current.title, color = OnSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             Text(current.artist, color = TextSecondary, fontSize = 11.sp, maxLines = 1)
                         }
-                        FocusableItem(
-                            isFocusTarget = false,
-                            leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = true,
-                            onFocused = {}, onClick = { manager.togglePlayPause() },
-                            shape = NovaDimens.ShapeControl,
-                            backgroundColor = Accent.copy(alpha = 0.22f), focusedBackgroundColor = Accent,
-                            modifier = Modifier.width(56.dp).height(28.dp),
-                        ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(if (manager.isPlaying) "暂停" else "播放", color = Color.White, fontSize = 12.sp) } }
-                        Spacer(Modifier.width(8.dp))
-                        FocusableItem(
-                            isFocusTarget = false,
-                            leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = true,
-                            onFocused = {}, onClick = { playerVisible = true },
-                            shape = NovaDimens.ShapeControl,
-                            backgroundColor = Accent.copy(alpha = 0.22f), focusedBackgroundColor = Accent,
-                            modifier = Modifier.width(56.dp).height(28.dp),
-                        ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("展开", color = Color.White, fontSize = 12.sp) } }
+                        Text(
+                            miniLyric.ifBlank { "${current.title} - ${current.artist}" },
+                            color = TextSecondary, fontSize = 12.sp, maxLines = 1,
+                            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                        )
+                        MiniIconButton("◀|") { move(-1) }
+                        Spacer(Modifier.width(4.dp))
+                        MiniIconButton(if (manager.isPlaying) "Ⅱ" else "▶", primary = true) { manager.togglePlayPause() }
+                        Spacer(Modifier.width(4.dp))
+                        MiniIconButton("|▶") { move(1) }
+                        Spacer(Modifier.width(4.dp))
+                        MiniIconButton("⌄") { playerVisible = true }
                     }
                 }
             }
@@ -440,6 +454,7 @@ fun MusicScreen(
                     onSelectTrack = { currentIndex = it; showQueue = false },
                     onNext = { move(1) }, onPrev = { move(-1) },
                     onBack = { handleBack() },
+                    onLyricChanged = { miniLyric = it },
                     isFavorite = store.isMusicFavorite(track.id),
                     onToggleFavorite = { store.toggleMusicFavorite(track); favoriteVersion++ },
                 )
@@ -472,13 +487,13 @@ private fun MusicCoverCard(
         shape = RoundedCornerShape(10.dp),
         backgroundColor = Color.Transparent,
         focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
-        modifier = Modifier.width(128.dp),
+        modifier = Modifier.width(180.dp),
     ) {
         Column {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current).data(song.coverUrl).crossfade(false).build(),
                 contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().height(112.dp)
+                modifier = Modifier.fillMaxWidth().height(160.dp)
                     .clip(RoundedCornerShape(10.dp)).background(SurfaceLight),
             )
             Spacer(Modifier.height(6.dp))
@@ -503,27 +518,23 @@ private fun MusicRankCard(
         shape = RoundedCornerShape(12.dp),
         backgroundColor = Surface.copy(alpha = 0.86f),
         focusedBackgroundColor = SurfaceLight,
-        modifier = modifier.height(150.dp),
+        modifier = modifier.height(164.dp),
     ) {
-        Row(Modifier.fillMaxSize().padding(10.dp)) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(songs.firstOrNull()?.coverUrl).crossfade(false).build(),
-                contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(104.dp).clip(RoundedCornerShape(8.dp)).background(SurfaceLight),
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                songs.take(3).forEachIndexed { index, song ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${index + 1}", color = Accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.width(14.dp))
-                        Text(song.title, color = OnSurface, fontSize = 11.5.sp, maxLines = 1,
-                            modifier = Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(5.dp))
+        Column(Modifier.fillMaxSize().padding(14.dp)) {
+            Text(title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text("每日更新 · ${songs.size} 首", color = TextSecondary, fontSize = 11.5.sp)
+            Spacer(Modifier.height(10.dp))
+            songs.take(3).forEachIndexed { index, song ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${index + 1}", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.width(18.dp))
+                    Text(song.title, color = OnSurface, fontSize = 12.5.sp, maxLines = 1,
+                        modifier = Modifier.weight(1f))
+                    Text(song.artist, color = TextSecondary, fontSize = 11.sp, maxLines = 1,
+                        modifier = Modifier.padding(start = 8.dp))
                 }
+                Spacer(Modifier.height(6.dp))
             }
         }
     }
@@ -591,6 +602,7 @@ private fun MusicPlayerView(
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onBack: () -> Unit,
+    onLyricChanged: (String) -> Unit,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
 ) {
@@ -652,96 +664,97 @@ private fun MusicPlayerView(
         for (i in lyrics.indices) if (lyrics[i].timeMs <= positionMs) idx = i else break
         idx
     }
-    LaunchedEffect(currentLine) {
+    LaunchedEffect(currentLine, lyrics) {
+        val text = if (currentLine >= 0 && currentLine < lyrics.size) lyrics[currentLine].text else ""
+        onLyricChanged(text)
         if (currentLine >= 0 && lyrics.isNotEmpty()) {
             runCatching { lyricListState.animateScrollToItem(currentLine.coerceAtMost(lyrics.lastIndex)) }
         }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        // 背景：低透明度专辑封面 + 上下暗色渐变（不用实时模糊，TV 上开销大）
+        // 背景：旧项目同款宇宙图 + 当前封面低透明度叠加，不用实时模糊
+        Image(
+            painter = androidx.compose.ui.res.painterResource(R.drawable.music_background),
+            contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(), alpha = 0.38f,
+        )
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current).data(track.coverUrl).crossfade(false).build(),
             contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)),
-            alpha = 0.22f,
+            modifier = Modifier.fillMaxSize(),
+            alpha = 0.18f,
         )
         Box(Modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.82f), Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.92f)))
         ))
 
         Column(Modifier.fillMaxSize().padding(24.dp)) {
-            // 顶栏
+            // 顶栏：左侧收起，中间标题/歌手（旧项目同款）
             Row(verticalAlignment = Alignment.CenterVertically) {
-                FocusableItem(
-                    isFocusTarget = false,
-                    leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
-                    onFocused = {}, onClick = onBack,
-                    shape = NovaDimens.ShapeControl, backgroundColor = Color.White.copy(alpha = 0.10f),
-                    focusedBackgroundColor = Accent,
-                    modifier = Modifier.height(30.dp),
-                ) { Text("‹ 返回音乐", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp)) }
+                MiniIconButton("⌄") { onBack() }
                 Spacer(Modifier.weight(1f))
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = TextSecondary, fontSize = 12.sp)) { append("音源 ") }
-                        withStyle(SpanStyle(color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)) {
-                            append(when (source?.from) { "kwood" -> "无损站"; "qq" -> "QQ 音乐"; else -> "解析中…" })
-                            source?.quality?.let { append(" · $it") }
-                        }
-                    },
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when (source?.from) { "kwood" -> "无损"; "qq" -> "QQ音乐"; else -> "解析中" },
+                            color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(Accent)
+                                .padding(horizontal = 5.dp, vertical = 2.dp),
+                        )
+                    }
+                    Text(track.artist, color = TextSecondary, fontSize = 11.5.sp)
+                }
+                Spacer(Modifier.weight(1f))
+                Text(formatTime(positionMs), color = TextSecondary, fontSize = 11.sp)
             }
             Spacer(Modifier.height(18.dp))
 
             Row(Modifier.weight(1f)) {
-                // 左：封面与歌曲信息并排，避免竖排时在电视的有限高度里被裁掉
-                Row(
-                    Modifier.width(400.dp).fillMaxHeight(),
-                    verticalAlignment = Alignment.CenterVertically,
+                // 左：旧项目同款唱片（专辑名在上方，外圈深色唱片环）
+                Column(
+                    Modifier.width(280.dp).fillMaxHeight(),
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    // 旧项目同款唱片：封面旋转 + 中心轴
+                    Text(track.album.ifBlank { "单曲" }, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
+                    Spacer(Modifier.height(12.dp))
                     Box(
-                        Modifier.size(148.dp)
-                            .graphicsLayer { rotationZ = discRotation.value }
-                            .clip(CircleShape)
-                            .background(SurfaceLight),
+                        Modifier.size(180.dp).clip(CircleShape)
+                            .background(Color(0xFF2A2A2A)).padding(10.dp),
                     ) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current).data(track.coverUrl).crossfade(false).build(),
-                            contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
                         Box(
-                            Modifier.align(Alignment.Center).size(34.dp)
-                                .clip(CircleShape).background(Background.copy(alpha = 0.92f)),
-                        )
-                        Box(
-                            Modifier.align(Alignment.Center).size(10.dp)
-                                .clip(CircleShape).background(Accent),
-                        )
-                    }
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(track.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        Spacer(Modifier.height(6.dp))
-                        Text(track.artist, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
-                        if (track.album.isNotBlank()) {
-                            Spacer(Modifier.height(3.dp))
-                            Text(track.album, color = TextSecondary.copy(alpha = 0.72f), fontSize = 11.5.sp, maxLines = 1)
+                            Modifier.fillMaxSize()
+                                .graphicsLayer { rotationZ = discRotation.value }
+                                .clip(CircleShape).background(SurfaceLight),
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current).data(track.coverUrl).crossfade(false).build(),
+                                contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            Box(
+                                Modifier.align(Alignment.Center).size(38.dp)
+                                    .clip(CircleShape).background(Color(0xFF1B1B1B)),
+                            )
+                            Box(
+                                Modifier.align(Alignment.Center).size(10.dp)
+                                    .clip(CircleShape).background(Color(0xFF3A3A3A)),
+                            )
                         }
-                        Spacer(Modifier.height(12.dp))
-                        FocusableItem(
-                            isFocusTarget = false,
-                            leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
-                            onFocused = {}, onClick = onToggleFavorite,
-                            shape = NovaDimens.ShapeControl,
-                            backgroundColor = if (isFavorite) Accent.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
-                            focusedBackgroundColor = Accent,
-                            modifier = Modifier.height(30.dp),
-                        ) { Text(if (isFavorite) "♥ 已收藏" else "♡ 收藏这首歌", color = Color.White, fontSize = 11.5.sp,
-                            modifier = Modifier.padding(horizontal = 11.dp)) }
                     }
+                    Spacer(Modifier.height(14.dp))
+                    FocusableItem(
+                        isFocusTarget = false,
+                        leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
+                        onFocused = {}, onClick = onToggleFavorite,
+                        shape = NovaDimens.ShapeControl,
+                        backgroundColor = if (isFavorite) Accent.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.08f),
+                        focusedBackgroundColor = Accent,
+                        modifier = Modifier.height(30.dp),
+                    ) { Text(if (isFavorite) "♥ 已收藏" else "♡ 收藏这首歌", color = Color.White, fontSize = 11.5.sp,
+                        modifier = Modifier.padding(horizontal = 11.dp)) }
                 }
                 Spacer(Modifier.width(28.dp))
 
@@ -781,35 +794,30 @@ private fun MusicPlayerView(
                 }
             }
 
-            // 进度
-            Spacer(Modifier.height(12.dp))
+            // 底部控制条：旧项目同款「上一首/播放/下一首 + 进度 + 队列/收起」
+            Spacer(Modifier.height(10.dp))
             val ratio = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.14f))) {
-                Box(Modifier.fillMaxWidth(ratio).fillMaxHeight().background(
-                    Brush.horizontalGradient(listOf(Accent, AccentEnd))
-                ))
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Text(formatTime(positionMs), color = TextSecondary, fontSize = 11.sp)
-                Spacer(Modifier.weight(1f))
-                Text(formatTime(durationMs), color = TextSecondary, fontSize = 11.sp)
-            }
-            Spacer(Modifier.height(12.dp))
-
-            // 控制条
             Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlayerButton("◀◀", "上一首", onPrev)
-                Spacer(Modifier.width(18.dp))
-                PlayerButton(if (playing) "❚❚" else "▶", "播放/暂停", { manager.togglePlayPause() }, primary = true)
-                Spacer(Modifier.width(18.dp))
-                PlayerButton("▶▶", "下一首", onNext)
-                Spacer(Modifier.width(18.dp))
-                PlayerButton("-10s", "后退10秒", { manager.seekBy(-10_000L) })
-                Spacer(Modifier.width(18.dp))
-                PlayerButton("+10s", "前进10秒", { manager.seekBy(10_000L) })
-                Spacer(Modifier.weight(1f))
-                PlayerButton("队列 ${queue.size}", "播放队列", onToggleQueue)
+                MiniIconButton("◀|") { onPrev() }
+                Spacer(Modifier.width(6.dp))
+                MiniIconButton(if (playing) "Ⅱ" else "▶", primary = true) { manager.togglePlayPause() }
+                Spacer(Modifier.width(6.dp))
+                MiniIconButton("|▶") { onNext() }
+                Spacer(Modifier.width(14.dp))
+                Text(formatTime(positionMs), color = TextSecondary, fontSize = 11.sp)
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp))
+                    .background(Color.White.copy(alpha = 0.16f))) {
+                    Box(Modifier.fillMaxWidth(ratio).fillMaxHeight().background(Accent))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(formatTime(durationMs), color = TextSecondary, fontSize = 11.sp)
+                Spacer(Modifier.width(12.dp))
+                Text("♪", color = Accent, fontSize = 15.sp)
+                Spacer(Modifier.width(6.dp))
+                MiniIconButton("≡") { onToggleQueue() }
+                Spacer(Modifier.width(6.dp))
+                MiniIconButton("⌄") { onBack() }
             }
         }
 
@@ -848,6 +856,23 @@ private fun MusicPlayerView(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniIconButton(text: String, primary: Boolean = false, onClick: () -> Unit) {
+    FocusableItem(
+        isFocusTarget = false,
+        leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = true,
+        onFocused = {}, onClick = onClick,
+        shape = CircleShape,
+        backgroundColor = if (primary) Accent else Color.White.copy(alpha = 0.08f),
+        focusedBackgroundColor = Accent,
+        modifier = Modifier.size(28.dp),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
