@@ -1,6 +1,6 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0.0",
-  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.0.0/app-release.apk",
-  "changelog": "1. 优化直播频道列表与焦点体验\n2. 新增 App 内自更新"
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "apkUrl": "https://github.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
+  "changelog": "1. 全新音乐模块：推荐歌单、新歌速递、精选 MV、排行榜\n2. 全屏播放器：歌词、播放队列、播放模式切换、MV 播放\n3. 专辑 / 歌手 / 榜单详情页与独立搜索页\n4. 迷你播放条、进度记忆续播\n5. 界面与焦点滚动体验优化"
 }

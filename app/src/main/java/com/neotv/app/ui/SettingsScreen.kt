@@ -241,9 +241,7 @@ fun SettingsScreen(
     }
 
     Box(
-        modifier = modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(BackgroundTop, Background, Background))
-        ),
+        modifier = modifier.fillMaxSize(),
     ) {
         PaddedVerticalBringIntoView {
         LazyColumn(
@@ -298,8 +296,15 @@ fun SettingsScreen(
                                         onUpKey = if (rowIndex == 0) ({ topScroll.scrollToTop() }) else null,
                                         onClick = { onThemeChange(palette.id) },
                                         shape = NovaDimens.ShapeCard,
-                                        backgroundColor = Surface,
-                                        focusedBackgroundColor = SurfaceLight,
+                                        backgroundColor = Surface.copy(alpha = 0.5f),
+                                        focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
+                                        restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                                         focusColor = palette.accent,
                                         focusScale = 1.03f,
                                         modifier = Modifier.weight(1f).height(62.dp),
@@ -438,9 +443,16 @@ fun SettingsScreen(
                             isFocusTarget = false,
                             leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
                             onFocused = { initialFocusArmed = false }, onClick = { onRemoveSource(site.key) },
-                            shape = NovaDimens.ShapeCard, backgroundColor = Surface,
-                            focusedBackgroundColor = SurfaceLight,
+                            shape = NovaDimens.ShapeCard, backgroundColor = Surface.copy(alpha = 0.5f),
+                            focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
                             focusColor = Color.White,
+                            restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                             modifier = Modifier.fillMaxWidth().height(58.dp),
                         ) { active ->
                             Row(
@@ -545,8 +557,15 @@ fun SettingsScreen(
                                 onFocused = { initialFocusArmed = false }, onClick = card.onClick,
                                 onLongClick = card.onLongClick,
                                 shape = NovaDimens.ShapeCard,
-                                backgroundColor = if (card.active) Accent else Surface,
-                                focusedBackgroundColor = if (card.active) Accent else SurfaceLight,
+                                backgroundColor = if (card.active) Accent else Surface.copy(alpha = 0.5f),
+                                focusedBackgroundColor = if (card.active) Accent else SurfaceLight.copy(alpha = 0.5f),
+                                restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                                 focusColor = Color.White, focusScale = 1.02f,
                                 modifier = Modifier.weight(1f).height(64.dp),
                             ) { itemActive ->
@@ -604,8 +623,15 @@ fun SettingsScreen(
                         isFocusTarget = false,
                         leftBoundary = false, rightBoundary = true, upBoundary = false, downBoundary = false,
                         onFocused = { initialFocusArmed = false }, onClick = { if (!liveRefreshing) onRefreshLive() },
-                        shape = NovaDimens.ShapeAction, backgroundColor = Surface,
+                        shape = NovaDimens.ShapeAction, backgroundColor = Surface.copy(alpha = 0.5f),
                         focusedBackgroundColor = Accent, focusColor = Color.White,
+                        restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                         modifier = Modifier.height(NovaDimens.ActionHeight),
                     ) { active ->
                         Box(
@@ -637,8 +663,15 @@ fun SettingsScreen(
                     leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
                     onFocused = { initialFocusArmed = false }, onClick = { checkForUpdates() },
                     requester = updateCardRequester,
-                    shape = NovaDimens.ShapeCard, backgroundColor = Surface,
-                    focusedBackgroundColor = SurfaceLight, focusColor = Color.White,
+                    shape = NovaDimens.ShapeCard, backgroundColor = Surface.copy(alpha = 0.5f),
+                    focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f), focusColor = Color.White,
+                    restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                     // 通栏行宽度大，放大倍率收小，避免聚焦时超出页面左右安全边界被裁切
                     focusScale = 1.02f,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
@@ -669,8 +702,15 @@ fun SettingsScreen(
                     leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
                     onFocused = { initialFocusArmed = false }, onClick = { showAbout = true },
                     requester = aboutCardRequester,
-                    shape = NovaDimens.ShapeCard, backgroundColor = Surface,
-                    focusedBackgroundColor = SurfaceLight, focusColor = Color.White,
+                    shape = NovaDimens.ShapeCard, backgroundColor = Surface.copy(alpha = 0.5f),
+                    focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f), focusColor = Color.White,
+                    restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                     focusScale = 1.02f,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) { active ->

@@ -168,9 +168,6 @@ fun PlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionTick by remember { mutableStateOf(0) }
 
-    // 快进/快退的中央反馈提示（sign + id，连续按同方向也能重新计时）
-    var seekHintDelta by remember { mutableStateOf(0) }
-    var seekHintId by remember { mutableStateOf(0) }
 
     val playPauseRequester = remember { FocusRequester() }
     val restartRequester = remember { FocusRequester() }
@@ -195,8 +192,6 @@ fun PlayerScreen(
 
     fun seekWithHint(deltaMs: Long) {
         playerManager.seekBy(deltaMs)
-        seekHintDelta = if (deltaMs >= 0) 1 else -1
-        seekHintId++
         poke()
     }
 
@@ -298,14 +293,6 @@ fun PlayerScreen(
         if (!liveMode && controlsVisible && playing && !buffering && error == null) {
             delay(4500)
             controlsVisible = false
-        }
-    }
-
-    // 快进/快退提示 950ms 后消失
-    LaunchedEffect(seekHintId) {
-        if (seekHintId > 0) {
-            delay(950)
-            seekHintDelta = 0
         }
     }
 
@@ -488,20 +475,7 @@ fun PlayerScreen(
                         Text("直播", color = Color.White, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                     }
                     Spacer(Modifier.width(18.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(22.dp)) {
-                        Image(
-                            painter = painterResource(R.drawable.player_brand),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(20.dp).graphicsLayer { alpha = 0.6f },
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            "NeoTV", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp,
-                            modifier = Modifier.wrapContentHeight(Alignment.CenterVertically),
-                        )
-                    }
+                    PlayerBrandWatermark()
                 }
                 Text(
                     text = "上下键换台 · 确认键暂停 / 继续 · 返回键退出",
@@ -522,10 +496,10 @@ fun PlayerScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_play),
+                            painter = painterResource(R.drawable.ic_play_rounded),
                             contentDescription = "已暂停",
                             tint = Color.White,
-                            modifier = Modifier.offset(x = 2.dp).size(34.dp),
+                            modifier = Modifier.size(34.dp),
                         )
                     }
                 }
@@ -632,26 +606,8 @@ fun PlayerScreen(
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(24.dp))
-                    // 右上角品牌：logo + 文字，整体 60% 透明度；文字缩小并与图标中线对齐
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.height(22.dp),
-                    ) {
-                        Image(
-                            painter = painterResource(R.drawable.player_brand),
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .size(20.dp)
-                                .graphicsLayer { alpha = 0.6f },
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            "NeoTV", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp,
-                            modifier = Modifier.wrapContentHeight(Alignment.CenterVertically),
-                        )
-                    }
+                    // 右上角品牌：与 loading 同款圆头几何字形
+                    PlayerBrandWatermark()
                 }
 
                 // 底部：进度条 + 圆形控制键
@@ -687,7 +643,6 @@ fun PlayerScreen(
                                 },
                                 onClick = {
                                     playerManager.seekToStart()
-                                    seekHintDelta = 0
                                     resumeHintVisible = false
                                     runCatching { playPauseRequester.requestFocus() }
                                 },
@@ -743,12 +698,11 @@ fun PlayerScreen(
                             ) { _ ->
                                 Icon(
                                     painter = painterResource(
-                                        if (playing) R.drawable.ic_pause else R.drawable.ic_play
+                                        if (playing) R.drawable.ic_pause else R.drawable.ic_play_rounded
                                     ),
                                     contentDescription = if (playing) "暂停" else "播放",
                                     tint = Color.White,
                                     modifier = Modifier
-                                        .offset(x = if (playing) 0.dp else 2.dp)
                                         .size(if (playing) 24.dp else 26.dp),
                                 )
                             }
@@ -805,36 +759,14 @@ fun PlayerScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_play),
+                        painter = painterResource(R.drawable.ic_play_rounded),
                         contentDescription = "已暂停",
                         tint = Color.White,
-                        modifier = Modifier.offset(x = 2.dp).size(34.dp),
+                        modifier = Modifier.size(34.dp),
                     )
                 }
             }
 
-            // 快进 / 快退反馈胶囊
-            if (seekHintDelta != 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.66f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                        .padding(horizontal = 22.dp, vertical = 10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SeekIcon(forward = seekHintDelta > 0, active = true, size = 24.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = if (seekHintDelta > 0) "快进 10 秒" else "快退 10 秒",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-            }
         } else {
             // 错误态：居中提示 + 重试
             Column(
@@ -1052,6 +984,35 @@ private fun PlayerProgressRow(
     }
 }
 
+/** 播放器右上角品牌角标：TV. 图标 + 与 loading 同款圆头几何 NeoTV 字形，整体低透明度 */
+@Composable
+private fun PlayerBrandWatermark(modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier.graphicsLayer { alpha = 0.62f },
+    ) {
+        Image(
+            painter = painterResource(R.drawable.player_brand),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Image(
+            painter = painterResource(R.drawable.ic_brand_neo),
+            contentDescription = "Neo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.width(28.dp).height(12.dp),
+        )
+        Icon(
+            painter = painterResource(R.drawable.ic_brand_tv),
+            contentDescription = "TV",
+            tint = Accent,
+            modifier = Modifier.width(21.dp).height(12.dp),
+        )
+    }
+}
+
 /**
  * 播放器圆形图标按钮：播放/暂停为主按钮（Accent 实心），快退/快进为玻璃拟态半透明圆。
  * 焦点态：放大 + 白色描边 + 投影；越界方向自己消费，避免焦点被系统清掉。
@@ -1164,61 +1125,10 @@ private fun SeekIcon(
     }
 }
 
-/** 缓冲中的旋转圆弧指示器 + 文案，叠在视频画面上有暗底保证可见 */
+/** 缓冲中的品牌光效 loading（与音乐模块统一） */
 @Composable
 private fun BufferingIndicator(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "buffering")
-    val angle by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-        ),
-        label = "bufferingAngle",
-    )
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // 转圈与文字都不加背景底：直接叠在画面上，和暂停态图标保持一致的干净样式
-        Box(
-            modifier = Modifier.size(68.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Canvas(
-                modifier = Modifier.size(44.dp).graphicsLayer { rotationZ = angle },
-            ) {
-                val stroke = 3.6.dp.toPx()
-                val inset = stroke / 2f
-                val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
-                drawArc(
-                    color = Color.White.copy(alpha = 0.32f),
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
-                drawArc(
-                    color = Accent,
-                    startAngle = -90f,
-                    sweepAngle = 110f,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            text = "正在缓冲…",
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-        )
-    }
+    MusicLoading(modifier)
 }
 
 /** 错误态重试按钮：主色胶囊 + 白描边焦点态 */

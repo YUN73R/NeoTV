@@ -20,8 +20,8 @@ android {
         applicationId = "com.neotv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     // 正式版签名（个人自用项目，密钥随仓库保存；发布时请勿外传 keystore）

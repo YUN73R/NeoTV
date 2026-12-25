@@ -13,6 +13,7 @@ import com.neotv.app.model.RecommendPage
 import com.neotv.app.model.RecommendSort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -162,7 +163,7 @@ class DoubanApi(
         } ?: return@withContext emptyList()
 
         // 返回示例：{"sub_title":"...","title":"...","pic":"...","id":"...","url":"...","type":"movie","year":"..."}
-        runCatching {
+        val suggestions = runCatching {
             gson.fromJson(body, Array<DoubanSuggest>::class.java).orEmpty().map { s ->
                 MediaItem(
                     id = s.id.orEmpty(),
@@ -174,6 +175,25 @@ class DoubanApi(
                 )
             }
         }.getOrElse { emptyList() }
+        if (suggestions.isEmpty()) return@withContext emptyList()
+
+        // 搜索建议接口只有片名/海报/年份，补齐评分、地区、演员，让搜索卡片与片库卡片信息一致
+        coroutineScope {
+            val enriched = suggestions.take(20).map { item ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        if (item.id.isBlank()) item else loadDetail(item.id, item)
+                    }.getOrDefault(item).let { full ->
+                        full.copy(
+                            title = full.title.ifBlank { item.title },
+                            posterUrl = full.posterUrl.ifBlank { item.posterUrl },
+                            category = "搜索",
+                        )
+                    }
+                }
+            }.awaitAll()
+            enriched + suggestions.drop(20)
+        }
     }
 
     private data class DoubanSuggest(
@@ -380,7 +400,9 @@ class DoubanApi(
             id = id.orEmpty(),
             title = title.orEmpty(),
             subtitle = cardSubtitle.orEmpty(),
-            posterUrl = coverUrl ?: (pic?.normal ?: pic?.large.orEmpty()),
+            // cover_url 可能是空字符串：空串不能挡住 pic 里的可用地址，否则海报会空白
+            posterUrl = listOfNotNull(coverUrl, pic?.normal, pic?.large)
+                .firstOrNull { it.isNotBlank() }.orEmpty(),
             // 豆瓣对未上映/评价人数不足的影片返回 0，不展示“★ 0.0”
             rating = rating?.value?.takeIf { it > 0.0 }?.let { String.format("%.1f", it) }.orEmpty(),
             year = subtitleParts.getOrNull(0).orEmpty().ifBlank { year.orEmpty() },

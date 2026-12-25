@@ -238,6 +238,9 @@ fun NeoTVApp(
     // 根容器铺主题底色：转场时页面滑入/淡出露出的缝隙显示的是深色主题底，
     // 而不是 Activity 的 windowBackground（开屏品牌紫），避免切页闪紫边
     Box(modifier = modifier.fillMaxSize().background(Background)) {
+    // 视频模块统一影院氛围底图（深炭黑→近黑 + 边缘蓝紫微光 + 细颗粒）；
+    // 音乐模块页自带不透明背景覆盖，不受影响
+    CinemaBackdrop(Modifier.matchParentSize())
     AnimatedContent(
         targetState = route,
         modifier = Modifier.fillMaxSize(),
@@ -274,6 +277,7 @@ fun NeoTVApp(
             onActiveTabChange = { homeTab = it },
             focusTargetId = focusMemory.snapshot(),
             onFocusChanged = { focusMemory.currentId = it },
+            onExitApp = { (context as? android.app.Activity)?.finish() },
             modifier = Modifier,
         )
 

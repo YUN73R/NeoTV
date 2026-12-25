@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="94dp"
+    android:height="40dp"
+    android:viewportWidth="94"
+    android:viewportHeight="40">
+    <!-- 与 TV. 图标一致的圆头几何笔画：Neo（N 大写，e/o 小写） -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M6,34L6,6L28,34L28,6" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M40,25L56,25C56,20 53,16 48,16C43,16 39,20 39,25C39,30 43,34 48,34C53,34 56,31 56,27" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M79,16C73,16 69,20 69,25C69,30 73,34 79,34C85,34 89,30 89,25C89,20 85,16 79,16Z" />
+</vector>

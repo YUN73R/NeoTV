@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -62,6 +61,7 @@ import com.neotv.app.model.MediaItem
 import com.neotv.app.player.PlayerListener
 import com.neotv.app.player.PlayerManager
 import com.neotv.app.theme.Accent
+import com.neotv.app.theme.Gold
 import com.neotv.app.theme.Background
 import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.NovaDimens
@@ -90,20 +90,12 @@ fun LiveScreen(
     if (channels.isEmpty()) {
         BackHandler { onBack() }
         Box(
-            modifier = modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(BackgroundTop, Background, Background))
-            ),
+            modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (loading) {
-                    CircularProgressIndicator(
-                        color = Accent,
-                        strokeWidth = 3.dp,
-                        modifier = Modifier.size(38.dp),
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text("正在加载直播频道…", color = TextSecondary, fontSize = 14.sp)
+                    MusicLoading()
                 } else {
                     Text("暂无直播频道", color = TextSecondary, fontSize = 14.sp)
                 }
@@ -471,19 +463,7 @@ private fun LiveContent(
 
         // 缓冲指示
         if (buffering && !noSignal) {
-            Column(
-                Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 3.dp,
-                    trackColor = Color.White.copy(alpha = 0.24f),
-                    modifier = Modifier.size(38.dp),
-                )
-                Spacer(Modifier.height(10.dp))
-                Text("正在加载…", color = Color.White.copy(alpha = 0.85f), fontSize = 12.5.sp)
-            }
+            MusicLoading(Modifier.align(Alignment.Center))
         }
 
         // 无信号态
@@ -556,6 +536,16 @@ private fun LiveContent(
             modifier = Modifier.align(Alignment.TopStart),
         ) {
             ManualBringIntoView {
+            // 选中（active）项：主题色 → 辅助色 50/50 渐变，分组与频道共用
+            val activeGradient = remember {
+                Brush.linearGradient(
+                    colorStops = arrayOf(
+                        0f to Accent,
+                        0.50f to Accent,
+                        1f to Gold,
+                    )
+                )
+            }
             Column(
                 Modifier
                     .fillMaxHeight()
@@ -589,15 +579,17 @@ private fun LiveContent(
                                 onClick = { if (showList) enterGroupChannels(group) },
                                 requester = req,
                                 shape = NovaDimens.ShapeControl,
-                                backgroundColor = if (selected) Accent else Color.Transparent,
-                                focusedBackgroundColor = if (selected) Accent else Color.White.copy(alpha = 0.14f),
+                                backgroundColor = Color.Transparent,
+                                backgroundBrush = if (selected) activeGradient else null,
+                                focusedBackgroundBrush = if (selected) activeGradient else null,
+                                focusedBackgroundColor = Color.White.copy(alpha = 0.14f),
                                 focusColor = Color.White,
                                 focusScale = 1.03f,
                                 modifier = Modifier.fillMaxWidth().height(42.dp),
                             ) { active ->
                                 Box(
-                                    Modifier.fillMaxHeight().padding(horizontal = 14.dp),
-                                    contentAlignment = Alignment.CenterStart,
+                                    Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         group,
@@ -642,8 +634,10 @@ private fun LiveContent(
                                 onClick = { if (showList) chooseChannel(item) },
                                 requester = req,
                                 shape = NovaDimens.ShapeControl,
-                                backgroundColor = if (selected) Accent else Color.Transparent,
-                                focusedBackgroundColor = if (selected) Accent else Color.White.copy(alpha = 0.14f),
+                                backgroundColor = Color.Transparent,
+                                backgroundBrush = if (selected) activeGradient else null,
+                                focusedBackgroundBrush = if (selected) activeGradient else null,
+                                focusedBackgroundColor = Color.White.copy(alpha = 0.14f),
                                 focusColor = Color.White,
                                 focusScale = 1.02f,
                                 modifier = Modifier.fillMaxWidth().height(46.dp),

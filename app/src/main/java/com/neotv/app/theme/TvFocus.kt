@@ -52,12 +52,12 @@ object TvFocus {
      * 像奇异果 TV 那种有弹性的浮起；失焦用接近临界阻尼，快速收回不抖。
      */
     val FOCUS_SPRING: SpringSpec<Float> = spring(
-        dampingRatio = 0.46f,
-        stiffness = 780f,
+        dampingRatio = 0.50f,
+        stiffness = 320f,
     )
     /** 失焦收回：干净利落，不拖泥带水也不回弹 */
     val UNFOCUS_SPRING: SpringSpec<Float> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 950f,
+        stiffness = 400f,
     )
 }

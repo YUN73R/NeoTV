@@ -75,6 +75,11 @@ class PlayerManager(context: Context) {
         player.playWhenReady = false
     }
 
+    /** 立即停止当前播放（切歌时先停掉上一首，等新歌解析完成再 play） */
+    fun stop() {
+        player.stop()
+    }
+
     fun play() {
         player.playWhenReady = true
     }

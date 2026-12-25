@@ -34,3 +34,6 @@ signing.properties
 *.ap_
 *.aab
 *.dex
+
+# Local workspace data
+.workbuddy/

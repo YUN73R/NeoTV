@@ -111,6 +111,7 @@ suspend fun LazyListState.moveItemToCenter(
     animated: Boolean,
     durationMs: Int = 300,
     topInsetPx: Float = 0f,
+    bottomInsetPx: Float = 0f,
 ) {
     var info = layoutInfo
     val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: run {
@@ -120,7 +121,8 @@ suspend fun LazyListState.moveItemToCenter(
         info = layoutInfo
         info.visibleItemsInfo.firstOrNull { it.index == index }
     } ?: return
-    val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2f + topInsetPx / 2f
+    val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2f +
+        topInsetPx / 2f - bottomInsetPx / 2f
     val delta = item.offset + item.size / 2f - viewportCenter
     if (abs(delta) <= 1f) return
     if (delta > 0f && !canScrollForward) return
@@ -184,6 +186,7 @@ class FocusCentering(private val scope: CoroutineScope) {
         index: Int,
         durationMs: Int = 300,
         topInsetPx: Float = 0f,
+        bottomInsetPx: Float = 0f,
     ) {
         val now = SystemClock.uptimeMillis()
         val rapid = now - lastChangeAt < RAPID_MS
@@ -191,11 +194,14 @@ class FocusCentering(private val scope: CoroutineScope) {
         job?.cancel()
         job = scope.launch {
             if (rapid) {
-                state.moveItemToCenter(index, animated = false, topInsetPx = topInsetPx)
+                state.moveItemToCenter(index, animated = false, topInsetPx = topInsetPx, bottomInsetPx = bottomInsetPx)
             } else {
                 // 等一帧，确保新聚焦项已完成布局，visibleItemsInfo 里能取到准确偏移
                 withFrameNanos { }
-                state.moveItemToCenter(index, animated = true, durationMs = durationMs, topInsetPx = topInsetPx)
+                state.moveItemToCenter(
+                    index, animated = true, durationMs = durationMs,
+                    topInsetPx = topInsetPx, bottomInsetPx = bottomInsetPx,
+                )
             }
         }
     }
@@ -376,7 +382,7 @@ fun Modifier.verticalFocusFallback(
             else -> return@onKeyEvent false
         }
         if (working) return@onKeyEvent true
-        if (focusManager.moveFocus(direction)) return@onKeyEvent true
+        if (runCatching { focusManager.moveFocus(direction) }.getOrDefault(false)) return@onKeyEvent true
 
         val canScroll = if (direction == FocusDirection.Up) {
             state.canScrollBackward
@@ -396,7 +402,7 @@ fun Modifier.verticalFocusFallback(
                     )
                     if (abs(consumed) < 1f) return@launch
                     withFrameNanos { }
-                    if (focusManager.moveFocus(direction)) return@launch
+                    if (runCatching { focusManager.moveFocus(direction) }.getOrDefault(false)) return@launch
                 }
             } finally {
                 working = false

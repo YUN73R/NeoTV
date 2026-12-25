@@ -57,6 +57,12 @@ NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用�
 - 频道面板：左侧分组、右侧频道，焦点项始终保持居中；频道按左键回到当前分组、分组按右键回到当前频道、切换分组后第一个频道获焦。
 - 播放器支持 https→http 跨协议 302 重定向（虎牙等直播流），无需浏览器即可播放。
 
+### 音乐（QQ 音乐）
+- 首页：**推荐歌单**（模糊底卡片、横向滚动、焦点居中）、**新歌速递**（三列网格）、**精选 MV**（16:9 卡片）、**排行榜**（毛玻璃面板）；新歌 / MV 两块限高、块内滚动。
+- 全屏播放器：旋转唱片封面、同步歌词、可拖动进度条、播放队列抽屉、播放模式切换（列表循环 / 单曲循环 / 随机）、播放 MV、专辑 / 歌手快捷入口。
+- 专辑 / 歌手 / 榜单详情页与独立搜索页；底部迷你播放条，退出后保留队列与进度，下次进入可续播。
+- 曲库、歌单、榜单、搜索与 MV 均来自 QQ 音乐公开免登录接口，无需登录。
+
 ### 设置
 - **6 套主题配色**：主色 / 辅助色 / 背景统一由主题系统管理，切换后立即生效并本地保存。
 - **播放源管理**：展示 19 个内置聚合源；支持添加自定义 CMS 播放源。
@@ -81,6 +87,7 @@ NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用�
 | 图片 | Coil Compose（豆瓣海报带 Referer） |
 | 构建 | Gradle Wrapper + Android Gradle Plugin，JDK 17 |
 | 最低系统 | Android 7.0 (API 24)，Target SDK 35 |
+| 音乐数据 | QQ 音乐免登录公开接口（歌单 / 榜单 / 搜索 / MV） |
 
 ## 🧩 项目结构
 
@@ -101,6 +108,7 @@ NeoTV/
 │       │   │   ├── MediaRepository.kt # 影视详情 / 搜索
 │       │   │   ├── PlaySourceRepository.kt # 多源并发检索与解析
 │       │   │   ├── LiveRepository.kt  # 直播频道 / m3u + TVBox txt 解析
+│       │   │   ├── MusicRepository.kt # QQ 音乐接口（推荐歌单 / 新歌 / MV / 榜单 / 搜索 / 播放链接）
 │       │   │   └── UpdateManager.kt   # App 内自更新：读 version.json、下载 APK、调起安装
 │       │   ├── focus/                 # 焦点边界状态与焦点记忆
 │       │   ├── model/                 # 影视、推荐、观看记录数据模型
@@ -109,6 +117,11 @@ NeoTV/
 │       │   ├── theme/                 # 6 套主题、设计规范、焦点常量
 │       │   └── ui/
 │       │       ├── NeoTVApp.kt        # 页面路由与全局状态
+│       │       ├── MusicScreen.kt     # 音乐首页 / 搜索 / 榜单 / 迷你播放条
+│       │       ├── MusicPlayerView.kt # 全屏播放器（唱片、歌词、控制条、队列、播放模式）
+│       │       ├── MusicCatalogView.kt# 专辑 / 歌手 / 歌单详情
+│       │       ├── MusicMvView.kt     # MV 播放页
+│       │       ├── CinemaBackdrop.kt  # 影院氛围底图与毛玻璃底
 │       │       ├── HomeScreen.kt      # 首页
 │       │       ├── RecommendScreen.kt # 发现推荐
 │       │       ├── SearchScreen.kt    # 搜索
@@ -127,6 +140,7 @@ NeoTV/
 ├── version.json                       # 版本清单（发布更新时改这里，见「发布与更新」）
 ├── publish-release.sh                 # 一键发布脚本（Git Bash 运行，需能访问平台 API）
 ├── app/neotv-release.jks              # 正式版签名密钥（请勿外传）
+├── CHANGELOG.md                       # 版本更新记录
 ├── LICENSE
 └── README.md
 ```
@@ -176,10 +190,12 @@ Windows / Linux / macOS：
 正式包产物位置：
 
 ```text
-app/build/outputs/apk/release/app-release.apk
+app/build/outputs/apk/release/neotv-<versionName>-<versionCode>.apk
 ```
 
-> 说明：项目已在 `app/build.gradle.kts` 配置正式签名（`app/neotv-release.jks`，别名 `neotv`），因此 `assembleRelease` 直接产出**已签名可安装**的 `app-release.apk`。若构建时报 lint 依赖缺失（离线环境），构建配置中已关闭 release 的 lintVital 检查。
+> 发布到 Release 时附件名统一改为 `app-release.apk`（与 `version.json` 的 `apkUrl` 末尾一致）。
+
+> 说明：项目已在 `app/build.gradle.kts` 配置正式签名（`app/neotv-release.jks`，别名 `neotv`），因此 `assembleRelease` 直接产出**已签名可安装**的 APK。若构建时报 lint 依赖缺失（离线环境），构建配置中已关闭 release 的 lintVital 检查。
 >
 > **请妥善保管 `neotv-release.jks`**：以后每次更新都必须用同一个密钥签名，否则用户安装新版会因签名不一致而失败（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
 
@@ -188,7 +204,7 @@ app/build/outputs/apk/release/app-release.apk
 确保已开启 ADB 调试并连接设备：
 
 ```bash
-adb install -r app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/release/neotv-*.apk
 ```
 
 多设备时指定序列号：
@@ -260,7 +276,7 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 {
   "versionCode": 2,
   "versionName": "1.0.0",
-  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.0.0/app-release.apk",
+  "apkUrl": "https://github.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
   "changelog": "1. 本次更新内容\n2. 另一条更新内容"
 }
 ```
@@ -278,10 +294,12 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 
 ### 当前仓库的配置（GitHub 源 + Gitee 镜像）
 
-- **GitHub** `YUN73R/NeoTV` 是**源仓库**，维护代码、`version.json`；
+- **GitHub** `YUN73R/NeoTV` 是**源仓库**，维护代码、`version.json` 与 Releases；
 - **Gitee** `YUN73R/NeoTV` 是 GitHub 的**同步镜像**（会自动同步，不用单独维护）；
-- App 内置更新地址：`https://gitee.com/YUN73R/NeoTV/raw/main/version.json`（Gitee 国内可达）；
-- APK 放在 **Gitee Releases 附件**（标签 `v1.0.0`，文件名 `app-release.apk`）。
+- App 内置更新地址：`https://gitee.com/YUN73R/NeoTV/raw/main/version.json`（Gitee 国内可达，自动同步 GitHub 的 `version.json`）；
+- APK 放在 **GitHub Releases 附件**（标签 `v<versionName>`，文件名 `app-release.apk`），`version.json` 的 `apkUrl` 指向该直链。
+
+完整版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 > **为什么 APK 放 Releases 而不是仓库根目录？**
 > Gitee 免费版对 raw 直链的大文件（APK 约 12MB）会返回 `403 large file require login`，匿名下载不了；Release 附件直链可以免登录下载。所以 `version.json`（小文件）走 raw，APK 走 Release 附件。
@@ -309,7 +327,7 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
       {
         "versionCode": 3,
         "versionName": "1.1.0",
-        "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
+        "apkUrl": "https://github.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
         "changelog": "1. 本次更新内容\n2. 另一条"
       }
       ```
@@ -319,7 +337,7 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
       ```bash
       ./gradlew assembleRelease
       ```
-      产物：`app/build/outputs/apk/release/app-release.apk`（已签名，可直接安装）。
+      产物：`app/build/outputs/apk/release/neotv-<versionName>-<versionCode>.apk`（已签名，可直接安装）。
 
 - [ ] **4. 上传 APK 到 Gitee Release** — 网页操作 `https://gitee.com/YUN73R/NeoTV/releases`：
       - 新建 Release，标签填 `v1.1.0`（与 `apkUrl` 一致）；
@@ -361,7 +379,7 @@ bash publish-release.sh gitee     # 发布到 Gitee Releases
 
 - 版本号、tag（`v<versionName>`）、更新说明都从 `version.json` 读取；
 - token 从 git 凭据读取（能 `git push` 就说明凭据有效），无需手填；
-- APK 从 `app/build/outputs/apk/release/app-release.apk` 读取；
+- APK 从 `app/build/outputs/apk/release/neotv-*.apk` 自动探测；
 - 需能访问对应平台 API（`api.github.com` / `gitee.com/api/v5`）；网络不通时脚本会明确提示，不会静默失败。
 
 > Windows 上 `.sh` 脚本要用 **Git Bash** 运行；在 PowerShell 里直接 `.\publish-release.sh` 会弹出「选择应用打开」对话框。

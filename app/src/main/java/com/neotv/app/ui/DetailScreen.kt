@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,12 +35,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.neotv.app.R
 import com.neotv.app.model.Episode
 import com.neotv.app.model.MediaDetail
 import com.neotv.app.model.PlaySource
@@ -212,16 +216,37 @@ fun DetailScreen(
                                     Modifier.fillMaxHeight().padding(horizontal = 24.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(
-                                        text = when {
-                                            detail.loadingSources && episodes.isEmpty() -> "正在搜索片源…"
-                                            episodes.isEmpty() -> "暂无可播剧集"
-                                            else -> "▶ 立即播放"
-                                        },
-                                        color = Color.White.copy(alpha = if (canPlay) 1f else 0.82f),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
+                                    val playLabel = when {
+                                        detail.loadingSources && episodes.isEmpty() -> "正在搜索片源…"
+                                        episodes.isEmpty() -> "暂无可播剧集"
+                                        else -> null
+                                    }
+                                    if (playLabel != null) {
+                                        Text(
+                                            text = playLabel,
+                                            color = Color.White.copy(alpha = if (canPlay) 1f else 0.82f),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    } else {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_play_rounded),
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = if (canPlay) 1f else 0.82f),
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Text(
+                                                text = "立即播放",
+                                                color = Color.White.copy(alpha = if (canPlay) 1f else 0.82f),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -234,9 +259,16 @@ fun DetailScreen(
                                 onUpKey = { topScroll.scrollToTop() },
                                 onClick = onToggleFavorite,
                                 shape = NovaDimens.ShapeAction,
-                                backgroundColor = if (isFavorite) Accent.copy(alpha = 0.20f) else Surface.copy(alpha = 0.85f),
+                                backgroundColor = if (isFavorite) Accent.copy(alpha = 0.20f) else Surface.copy(alpha = 0.5f),
                                 focusedBackgroundColor = Accent,
                                 focusColor = Color.White,
+                                restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                                 modifier = Modifier.height(NovaDimens.ActionHeight),
                             ) { active ->
                                 Box(
@@ -289,9 +321,16 @@ fun DetailScreen(
                                     onFocused = { onSourceSelect(index) },
                                     onClick = { onSourceSelect(index) },
                                     shape = NovaDimens.ShapeControl,
-                                    backgroundColor = if (selected) Accent else Surface,
-                                    focusedBackgroundColor = if (selected) Accent else SurfaceLight,
+                                    backgroundColor = if (selected) Accent else Surface.copy(alpha = 0.5f),
+                                    focusedBackgroundColor = if (selected) Accent else SurfaceLight.copy(alpha = 0.5f),
                                     focusColor = Color.White,
+                                    restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                                     modifier = Modifier.height(NovaDimens.ChipHeight),
                                 ) { active ->
                                     Row(
@@ -355,9 +394,16 @@ fun DetailScreen(
                                     onFocused = {},
                                     onClick = { onEpisodeClick(episode) },
                                     shape = NovaDimens.ShapeControl,
-                                    backgroundColor = Surface,
+                                    backgroundColor = Surface.copy(alpha = 0.5f),
                                     focusedBackgroundColor = Accent,
                                     focusColor = Color.White,
+                                    restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
                                     modifier = Modifier.height(NovaDimens.ChipHeight).widthIn(min = 76.dp),
                                 ) { active ->
                                     Box(

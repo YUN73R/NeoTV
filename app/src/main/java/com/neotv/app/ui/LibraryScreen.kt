@@ -139,9 +139,6 @@ fun LibraryScreen(
                 if (event.type == KeyEventType.KeyUp) suppressConfirmUntilUp = false
                 true
             }
-            .background(
-                Brush.verticalGradient(listOf(BackgroundTop, Background, Background))
-            ),
     ) {
         PaddedVerticalBringIntoView {
         LazyColumn(
@@ -185,7 +182,14 @@ fun LibraryScreen(
                             requester = clearRequester,
                             onClick = onClear,
                             shape = NovaDimens.ShapeControl,
-                            backgroundColor = Surface, focusedBackgroundColor = Accent,
+                            backgroundColor = Surface.copy(alpha = 0.5f), focusedBackgroundColor = Accent,
+                            restingBorder = remember { Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.20f),
+                Accent.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.08f),
+            )
+        ) },
                             modifier = Modifier.width(76.dp).height(NovaDimens.HeaderControlHeight),
                         ) { active ->
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -240,7 +244,14 @@ fun LibraryScreen(
                             onMenuKey = { deleteTargetId = item.id },
                             requester = cardRequester,
                             onClick = { onItemClick(item) },
-                            shape = NovaDimens.ShapeCard, backgroundColor = Surface,
+                            shape = NovaDimens.ShapeCard, backgroundColor = Surface.copy(alpha = 0.5f),
+                            restingBorder = remember { Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.20f),
+                Accent.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.08f),
+            )
+        ) },
                             focusColor = Color.White,
                             // 通栏行只轻微放大，9dp 溢出被 16dp Gutter 吸收
                             focusScale = 1.02f,

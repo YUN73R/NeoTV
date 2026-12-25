@@ -69,7 +69,7 @@ import kotlinx.coroutines.delay
 /**
  * 搜索页：输入即搜（防抖在顶层做），没有搜索按钮。
  *  - 空输入：展示搜索历史 + 热门搜索，点一个词直接搜
- *  - 有输入：下方直接出结果网格（6 列海报卡）
+ *  - 有输入：下方直接出结果网格（5 列海报卡，与片库一致）
  *  - 焦点：进来先落在输入框；点热门词或按确认/下键后焦点自动进结果区；
  *          从详情返回搜索页时焦点停在刚才点的那部影片上，结果和关键词都还在
  */
@@ -151,9 +151,7 @@ fun SearchScreen(
     }
 
     Box(
-        modifier = modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(BackgroundTop, Background, Background))
-        ),
+        modifier = modifier.fillMaxSize(),
     ) {
         Column(Modifier.fillMaxSize().padding(start = NovaDimens.Gutter, end = NovaDimens.Gutter, top = 18.dp)) {
             // 标题行
@@ -171,7 +169,7 @@ fun SearchScreen(
                 Box(
                     Modifier.weight(1f).height(52.dp)
                         .clip(NovaDimens.ShapeAction)
-                        .background(Surface)
+                        .background(Surface.copy(alpha = 0.5f))
                         .border(
                             1.5.dp,
                             if (inputFocused) Accent else Color.White.copy(alpha = 0.10f),
@@ -305,19 +303,20 @@ fun SearchScreen(
                         } else {
                             PaddedVerticalBringIntoView(topPadding = 10.dp, bottomPadding = 24.dp) {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(6),
+                                columns = GridCells.Fixed(5),
                                 state = gridState,
                                 modifier = Modifier.fillMaxSize().verticalFocusFallback(gridState),
-                                contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                // 外层 Column 已统一 NovaDimens.Gutter，这里水平不再重复加边距
+                                contentPadding = PaddingValues(top = 10.dp, bottom = 26.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 itemsIndexed(results, key = { _, item -> item.id }) { index, item ->
                                     PosterCard(
                                         item = item,
                                         isFocusTarget = pendingGridFocus && index == 0,
-                                        isFirst = index % 6 == 0,
-                                        isLast = index % 6 == 5 || index == results.lastIndex,
+                                        isFirst = index % 5 == 0,
+                                        isLast = index % 5 == 4 || index == results.lastIndex,
                                         onFocused = { if (index == 0) pendingGridFocus = false },
                                         onClick = { onResultClick(item) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -335,15 +334,24 @@ fun SearchScreen(
 
 @Composable
 private fun KeywordChip(keyword: String, onClick: () -> Unit) {
+    // 与首页频道 tab 同款的常驻淡渐变描边
+    val idleBorder = remember { Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.20f),
+                Accent.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.08f),
+            )
+        ) }
     FocusableItem(
         isFocusTarget = false,
         leftBoundary = false, rightBoundary = false,
         upBoundary = false, downBoundary = false,
         onFocused = {}, onClick = onClick,
         shape = NovaDimens.ShapeControl,
-        backgroundColor = Surface,
+        backgroundColor = Surface.copy(alpha = 0.5f),
         focusedBackgroundColor = Accent,
         focusColor = Color.White,
+        restingBorder = idleBorder,
         modifier = Modifier.height(NovaDimens.ChipHeight),
     ) { active ->
         Box(

@@ -3,7 +3,9 @@
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
+    <!-- 实心圆形时钟：外圈实心圆 + 镂空指针（evenOdd 挖空，随 Icon tint 上色） -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M13,3c-4.97,0 -9,4.03 -9,9L1,12l3.89,3.89 0.07,0.14L9,12L6,12c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,19.99 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9zM12,8v5l4.28,2.54 0.72,-1.21 -3.5,-2.08L13.5,8L12,8z" />
+        android:fillType="evenOdd"
+        android:pathData="M12,2A10,10 0 1,1 12,22A10,10 0 1,1 12,2ZM11.1,5.4A0.9,0.9 0 0,1 12.9,5.4L12.9,11.627L15.746,14.474A0.9,0.9 0 0,1 14.474,15.746L11.1,12.373Z" />
 </vector>

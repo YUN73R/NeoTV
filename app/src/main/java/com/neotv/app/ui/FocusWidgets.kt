@@ -21,7 +21,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -79,9 +88,17 @@ fun FocusableItem(
     modifier: Modifier = Modifier,
     shape: Shape,
     backgroundColor: Color,
+    /** 非空时，常态背景改用该画刷（如主题色→辅助色渐变） */
+    backgroundBrush: Brush? = null,
     focusedBackgroundColor: Color = backgroundColor,
+    /** 非空时，获焦背景改用该画刷（如主题色→辅助色渐变），优先于 focusedBackgroundColor */
+    focusedBackgroundBrush: Brush? = null,
     /** 聚焦光晕颜色 */
     focusColor: Color = Color.White,
+    /** 常驻霓虹边光（Banner 大卡）：>0 时在卡片外沿画柔和外发光 + 一圈渐变亮边，随卡片一起缩放 */
+    edgeGlowRadius: Dp = 0.dp,
+    /** 边光主色：淡香槟金；刻意不用主题色 */
+    edgeGlowColor: Color = Color(0xFFEAD8AE),
     /** 未聚焦时常驻的淡边框（如频道 tab 条），聚焦时仍切到统一的焦点渐变边框 */
     restingBorder: Brush? = null,
     /** 焦点态是否画渐变边框；播放器控制按钮只要背景色，不要边框 */
@@ -90,11 +107,19 @@ fun FocusableItem(
     focusBorderWidth: Dp = TvFocus.BORDER_FOCUSED,
     /** 非空时，按上键把焦点显式交给该 FocusRequester（用于把顶部导航的分页条指回搜索按钮） */
     upFocus: FocusRequester? = null,
+    /** 非空时，按下键把焦点显式交给该 FocusRequester（用于让顶部搜索入口下键直达第一张卡片） */
+    downFocus: FocusRequester? = null,
     /** 非空时，左右方向键交给回调处理（用于 Banner 轮播切图），不再参与焦点移动 */
     onLeftKey: (() -> Unit)? = null,
     onRightKey: (() -> Unit)? = null,
     /** 非空时，上方向键交给回调处理（上方已无焦点目标时用来把页面滚回顶部等），不再参与焦点移动 */
     onUpKey: (() -> Unit)? = null,
+    /** 非空时，下方向键交给回调处理（例如列表最后一行向下进入底部迷你条），不再参与焦点移动 */
+    onDownKey: (() -> Unit)? = null,
+    /** 是否参与方向焦点搜索：悬浮/页脚控件可临时关闭，避免抢走列表向下滚动的焦点 */
+    canFocusEnabled: Boolean = true,
+    /** 是否响应触摸/鼠标点击：仅作为整体焦点容器、内部已有可点击子项时设为 false，避免父子重复点击 */
+    tapEnabled: Boolean = true,
     /** 长按确定键（约 480ms）；设置后单击改为抬起时触发，避免长按误触单击 */
     onLongClick: (() -> Unit)? = null,
     /** 遥控器长按确认键专用回调；页面可在这里屏蔽按键仍未松开期间的重复事件（鼠标长按仍走 onLongClick） */
@@ -130,7 +155,8 @@ fun FocusableItem(
     // 焦点缩放：获焦用欠阻尼弹簧（略微冲过头再回弹，产生「灵动」的弹性浮起），
     // 失焦用无回弹弹簧干脆收回。只保留放大弹簧，不做按压缩放。
     val scaleState = animateFloatAsState(
-        targetValue = if (active) focusScale.coerceAtLeast(TvFocus.SCALE_FOCUSED_MIN) else TvFocus.SCALE_NORMAL,
+        // focusScale <= 1 表示该项不需要放大（例如进度条、通栏迷你条），按传入值尊重；其余仍保证浮起
+        targetValue = if (active) focusScale.coerceAtLeast(1f) else TvFocus.SCALE_NORMAL,
         animationSpec = if (active) TvFocus.FOCUS_SPRING else TvFocus.UNFOCUS_SPRING,
         label = "tvScale",
     )
@@ -154,9 +180,23 @@ fun FocusableItem(
                 scaleY = s
             }
             // 去掉 shadow() 光晕：RenderNode 阴影模糊是 TV 上焦点切换卡顿的最大来源。
-            // 焦点边框保持原来的单层渐变描边，不再叠加额外外圈光晕。
+            // 自定义边光用 drawBehind 多层路径叠出来，不走模糊阴影。
+            .then(
+                if (edgeGlowRadius > 0.dp) {
+                    val glowColor = if (edgeGlowColor == Color.Unspecified) Color(0xFFEAD8AE) else edgeGlowColor
+                    Modifier.drawBehind {
+                        drawEdgeGlow(shape, glowColor, edgeGlowRadius.toPx())
+                    }
+                } else Modifier
+            )
             .clip(shape)
-            .background(if (active) focusedBackgroundColor else backgroundColor)
+            .then(
+                run {
+                    val brush = if (active) focusedBackgroundBrush else backgroundBrush
+                    if (brush != null) Modifier.background(brush)
+                    else Modifier.background(if (active) focusedBackgroundColor else backgroundColor)
+                }
+            )
             .then(
                 when {
                     active && focusBorderEnabled -> Modifier.border(focusBorderWidth, focusBorderBrush, shape)
@@ -164,32 +204,40 @@ fun FocusableItem(
                     else -> Modifier
                 }
             )
-            .pointerInput(onLongClick) {
-                val longClick = onLongClick
-                detectTapGestures(
-                    onTap = { onClick() },
-                    onLongPress = if (longClick != null) {
-                        { _ -> longClick() }
-                    } else null,
-                )
-            }
+            .then(
+                if (tapEnabled) {
+                    Modifier.pointerInput(onLongClick) {
+                        val longClick = onLongClick
+                        detectTapGestures(
+                            onTap = { onClick() },
+                            onLongPress = if (longClick != null) {
+                                { _ -> longClick() }
+                            } else null,
+                        )
+                    }
+                } else Modifier,
+            )
             .hoverable(interactionSource)
             .focusRequester(focusRequester)
             .focusProperties {
-                if (leftBoundary) left = FocusRequester.Cancel
-                if (rightBoundary) right = FocusRequester.Cancel
-                if (onUpKey != null) up = FocusRequester.Cancel
-                else if (upFocus != null) up = upFocus else if (upBoundary) up = FocusRequester.Cancel
-                if (downBoundary) down = FocusRequester.Cancel
+                canFocus = canFocusEnabled
+                if (onLeftKey != null || leftBoundary) left = FocusRequester.Cancel
+                if (onRightKey != null || rightBoundary) right = FocusRequester.Cancel
+                // upFocus / downFocus 改由 onKeyEvent 安全调用：
+                // 直接写进 focusProperties 时，目标尚未挂载会触发 Compose focusSearch
+                // 的 "FocusRequester is not initialized" 崩溃（详情页条件渲染时常见）
+                if (onUpKey != null || upFocus != null || upBoundary) up = FocusRequester.Cancel
+                if (onDownKey != null || downFocus != null || downBoundary) down = FocusRequester.Cancel
             }
             .onFocusChanged { state ->
                 if (state.isFocused) {
                     hadFocus = true
                     FocusBoundaryState.update(
-                        left = !leftBoundary,
-                        right = !rightBoundary,
-                        up = onUpKey != null || !upBoundary,
-                        down = !downBoundary,
+                        // 有显式方向键回调时，键要交给 onKeyEvent 处理，不能被全局边界拦截吞掉
+                        left = onLeftKey != null || !leftBoundary,
+                        right = onRightKey != null || !rightBoundary,
+                        up = onUpKey != null || upFocus != null || !upBoundary,
+                        down = onDownKey != null || downFocus != null || !downBoundary,
                     )
                     onFocused()
                 } else {
@@ -279,15 +327,89 @@ fun FocusableItem(
                     }
                     android.view.KeyEvent.KEYCODE_DPAD_UP -> {
                         if (native.action != android.view.KeyEvent.ACTION_DOWN) return@onKeyEvent true
-                        if (onUpKey != null) { onUpKey(); true } else upBoundary
+                        if (onUpKey != null) { onUpKey(); true }
+                        else if (upFocus != null) { runCatching { upFocus.requestFocus() }; true }
+                        else upBoundary
                     }
                     android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
                         if (native.action != android.view.KeyEvent.ACTION_DOWN) return@onKeyEvent true
-                        downBoundary
+                        if (onDownKey != null) { onDownKey(); true }
+                        else if (downFocus != null) { runCatching { downFocus.requestFocus() }; true }
+                        else downBoundary
                     }
                     else -> false
                 }
             }
             .focusable(interactionSource = interactionSource),
     ) { content(active) }
+}
+
+/**
+ * 卡片外沿常驻的霓虹边光：多层外扩的圆角矩形叠成柔和外发光，再描一圈渐变亮边。
+ * 在 clip(shape) 之前 drawBehind 绘制，光晕不被卡片裁掉；跟着 graphicsLayer 缩放走。
+ * 纯路径填充，不用 RenderEffect / 阴影模糊，TV 上焦点动画不掉帧。
+ */
+private fun DrawScope.drawEdgeGlow(shape: Shape, color: Color, radiusPx: Float) {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val rr = (outline as? Outline.Rounded)?.roundRect ?: return
+    val corner = maxOf(
+        rr.topLeftCornerRadius.x, rr.topRightCornerRadius.x,
+        rr.bottomRightCornerRadius.x, rr.bottomLeftCornerRadius.x,
+    )
+    // 淡香槟金：主体用金，只在中段混一点白提亮，避免整圈发白发死
+    val gold = color
+    val warm = lerp(Color.White, gold, 0.80f)
+
+    // 外发光：从最外层到最内层依次填充半透明圆角矩形叠出柔和光晕。
+    // 光感来源：像光从卡片背后往左下角打——整圈光晕整体向左下偏移，
+    // 左侧/下侧外扩多、右侧/上侧几乎不外扩，越靠近卡片左下边缘越亮。
+    val steps = 8
+    for (i in steps downTo 1) {
+        val t = i / steps.toFloat()
+        val spread = radiusPx * t
+        val layerAlpha = 0.011f * (1.15f - 0.55f * t)
+        // 偏左下：-22% 左移、+22% 下移；左下外扩 1.25 倍，右上只外扩 0.2 倍
+        val offX = -spread * 0.34f
+        val offY = spread * 0.34f
+        val path = Path().apply {
+            addRoundRect(
+                RoundRect(
+                    left = offX - spread * 1.25f,
+                    top = offY - spread * 0.20f,
+                    right = size.width + offX + spread * 0.20f,
+                    bottom = size.height + offY + spread * 1.25f,
+                    cornerRadius = CornerRadius(corner + spread),
+                )
+            )
+        }
+        drawPath(path, warm.copy(alpha = layerAlpha))
+    }
+    // 左下角背后透出来的一小团淡金光：贴着卡片左下角向外散开，强化「光从背后往左下打」
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                gold.copy(alpha = 0.10f),
+                gold.copy(alpha = 0.045f),
+                Color.Transparent,
+            ),
+            center = Offset(size.width * 0.14f, size.height * 0.94f),
+            radius = radiusPx * 3.0f,
+        ),
+        radius = radiusPx * 3.0f,
+        center = Offset(size.width * 0.14f, size.height * 0.94f),
+    )
+
+    // 沿边一圈极细的淡金亮边：多段低透明度过渡，避免生硬的一条白线；
+    // 左上略亮、右下略收，跟随左下打光的方向。
+    val rimPath = Path().apply { addRoundRect(rr) }
+    val rimBrush = Brush.linearGradient(
+        0f to gold.copy(alpha = 0.30f),
+        0.28f to Color.White.copy(alpha = 0.16f),
+        0.55f to gold.copy(alpha = 0.34f),
+        0.80f to warm.copy(alpha = 0.20f),
+        1f to gold.copy(alpha = 0.38f),
+        start = Offset(size.width * 0.20f, 0f),
+        end = Offset(size.width * 0.55f, size.height),
+    )
+    drawPath(rimPath, rimBrush, style = Stroke(width = 1.0.dp.toPx()))
 }

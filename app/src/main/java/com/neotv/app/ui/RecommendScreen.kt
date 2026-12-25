@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -306,9 +305,7 @@ fun RecommendScreen(
     val sorts = filters.sorts.ifEmpty { listOf(RecommendSort("T", "综合排序")) }
 
     Box(
-        modifier = modifier.fillMaxSize().background(
-            Brush.verticalGradient(listOf(BackgroundTop, Background, Background))
-        ),
+        modifier = modifier.fillMaxSize(),
     ) {
         // 禁用系统默认 bringIntoView（焦点即贴边/瞬时跳变），纵向居中由 reportFocus 里
         // gridState.animateCenterItem 平滑驱动；筛选行的横向 LazyRow 内部自行恢复安全区滚动
@@ -495,8 +492,8 @@ private fun RecommendFilterPanel(
                     onClick = { onCategorySelect(category.id) },
                     requester = requester,
                     shape = NovaDimens.ShapeControl,
-                    backgroundColor = if (selected) Accent else Surface.copy(alpha = 0.9f),
-                    focusedBackgroundColor = if (selected) Accent else SurfaceLight,
+                    backgroundColor = if (selected) Accent else Surface.copy(alpha = 0.5f),
+                    focusedBackgroundColor = if (selected) Accent else SurfaceLight.copy(alpha = 0.5f),
                     focusColor = Color.White,
                     restingBorder = if (selected) null else idleBorder,
                     modifier = Modifier.height(32.dp),
@@ -618,8 +615,8 @@ private fun RecommendFilterRow(
                     onFocused = { onFocusChanged(focusKey) },
                     onClick = { onSelect(value) },
                     shape = NovaDimens.ShapeControl,
-                    backgroundColor = if (selected) Accent else Surface.copy(alpha = 0.72f),
-                    focusedBackgroundColor = if (selected) Accent else SurfaceLight,
+                    backgroundColor = if (selected) Accent else Surface.copy(alpha = 0.5f),
+                    focusedBackgroundColor = if (selected) Accent else SurfaceLight.copy(alpha = 0.5f),
                     focusColor = Color.White,
                     restingBorder = if (selected) null else idleBorder,
                     modifier = Modifier.height(28.dp),
@@ -659,15 +656,7 @@ private fun RecommendFooter(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            loadingMore -> Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(15.dp),
-                    color = Accent,
-                    strokeWidth = 2.dp,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("正在加载更多...", color = TextSecondary, fontSize = 11.5.sp)
-            }
+            loadingMore -> MusicLoading(compact = true)
             loadMoreError -> Text(
                 "加载更多失败，返回顶部切换筛选后重试",
                 color = TextSecondary, fontSize = 11.5.sp,

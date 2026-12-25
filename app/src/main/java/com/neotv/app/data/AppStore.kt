@@ -210,7 +210,7 @@ class AppStore(context: Context) {
     var musicFavorites: List<MusicTrack>
         get() = musicFavoritesCache
             ?: (getJson(KEY_MUSIC_FAVORITES, object : TypeToken<List<MusicTrack>>() {}.type)
-                ?: emptyList<MusicTrack>()).also { musicFavoritesCache = it }
+                ?: emptyList<MusicTrack>()).sanitizeTracks().also { musicFavoritesCache = it }
         set(value) {
             musicFavoritesCache = value
             putJson(KEY_MUSIC_FAVORITES, value)
@@ -229,6 +229,85 @@ class AppStore(context: Context) {
     fun getProgress(key: String): Long = sp.getLong("${KEY_PROGRESS}_$key", 0L)
     fun saveProgress(key: String, positionMs: Long) {
         sp.edit().putLong("${KEY_PROGRESS}_$key", positionMs).apply()
+    }
+
+    // ---- 音乐续播：上次播放的队列、索引、歌曲进度、播放/暂停状态 ----
+    // 队列可能较大（榜单上百首），只在切歌/退出时整份写入；进度每秒单独写入，不重复序列化队列
+    private var musicPlaylistCache: List<MusicTrack>? = null
+
+    /**
+     * Gson 反序列化旧版/含 null 字段的持久化数据时，会把声明为非空的 String 字段置为 null，
+     * 直接调用 isBlank() 等非空扩展会抛 NPE；读取时统一把 null 收敛成空串。
+     */
+    private fun List<MusicTrack>.sanitizeTracks(): List<MusicTrack> = map { t ->
+        t.copy(
+            id = t.id.orEmpty(),
+            title = t.title.orEmpty(),
+            artist = t.artist.orEmpty(),
+            album = t.album.orEmpty(),
+            coverUrl = t.coverUrl.orEmpty(),
+            mid = t.mid.orEmpty(),
+            albumMid = t.albumMid.orEmpty(),
+            singerMid = t.singerMid.orEmpty(),
+            mvVid = t.mvVid.orEmpty(),
+        )
+    }
+
+    private var musicPlaylist: List<MusicTrack>
+        get() = musicPlaylistCache
+            ?: (getJson(KEY_MUSIC_PLAYLIST, object : TypeToken<List<MusicTrack>>() {}.type)
+                ?: emptyList<MusicTrack>())
+                .sanitizeTracks().also { musicPlaylistCache = it }
+        set(value) {
+            musicPlaylistCache = value
+            putJson(KEY_MUSIC_PLAYLIST, value)
+        }
+
+    fun saveMusicQueue(playlist: List<MusicTrack>, index: Int) {
+        if (playlist.isEmpty() || index !in playlist.indices) {
+            clearMusicPlayback()
+            return
+        }
+        if (musicPlaylistCache?.size != playlist.size || musicPlaylistCache?.firstOrNull()?.id != playlist.firstOrNull()?.id) {
+            musicPlaylist = playlist
+        }
+        sp.edit().putInt(KEY_MUSIC_INDEX, index).apply()
+    }
+
+    fun saveMusicProgress(positionMs: Long, durationMs: Long) {
+        sp.edit()
+            .putLong(KEY_MUSIC_POSITION, positionMs.coerceAtLeast(0L))
+            .putLong(KEY_MUSIC_DURATION, durationMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun saveMusicPlaying(playing: Boolean) {
+        sp.edit().putBoolean(KEY_MUSIC_PLAYING, playing).apply()
+    }
+
+    /** 读取上次保存的音乐续播状态；无有效记录或数据损坏返回 null */
+    fun loadMusicPlayback(): MusicPlaybackState? {
+        val list = musicPlaylist
+        val index = sp.getInt(KEY_MUSIC_INDEX, -1)
+        if (list.isEmpty() || index !in list.indices) return null
+        return MusicPlaybackState(
+            playlist = list,
+            index = index,
+            positionMs = sp.getLong(KEY_MUSIC_POSITION, 0L),
+            durationMs = sp.getLong(KEY_MUSIC_DURATION, 0L),
+            wasPlaying = sp.getBoolean(KEY_MUSIC_PLAYING, false),
+        )
+    }
+
+    fun clearMusicPlayback() {
+        musicPlaylistCache = emptyList()
+        sp.edit()
+            .remove(KEY_MUSIC_PLAYLIST)
+            .remove(KEY_MUSIC_INDEX)
+            .remove(KEY_MUSIC_POSITION)
+            .remove(KEY_MUSIC_DURATION)
+            .remove(KEY_MUSIC_PLAYING)
+            .apply()
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -260,5 +339,19 @@ class AppStore(context: Context) {
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_THEME = "theme_id"
         private const val KEY_MUSIC_FAVORITES = "music_favorites"
+        private const val KEY_MUSIC_PLAYLIST = "music_playlist"
+        private const val KEY_MUSIC_INDEX = "music_index"
+        private const val KEY_MUSIC_POSITION = "music_position"
+        private const val KEY_MUSIC_DURATION = "music_duration"
+        private const val KEY_MUSIC_PLAYING = "music_playing"
     }
 }
+
+/** 音乐续播快照：队列、当前曲目索引、播放进度与上次是否在播放 */
+data class MusicPlaybackState(
+    val playlist: List<MusicTrack>,
+    val index: Int,
+    val positionMs: Long,
+    val durationMs: Long,
+    val wasPlaying: Boolean,
+)
