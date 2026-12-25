@@ -276,7 +276,7 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 {
   "versionCode": 2,
   "versionName": "1.0.0",
-  "apkUrl": "https://github.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
+  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
   "changelog": "1. 本次更新内容\n2. 另一条更新内容"
 }
 ```
@@ -294,10 +294,10 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 
 ### 当前仓库的配置（GitHub 源 + Gitee 镜像）
 
-- **GitHub** `YUN73R/NeoTV` 是**源仓库**，维护代码、`version.json` 与 Releases；
+- **GitHub** `YUN73R/NeoTV` 是**源仓库**，维护代码、`version.json`；
 - **Gitee** `YUN73R/NeoTV` 是 GitHub 的**同步镜像**（会自动同步，不用单独维护）；
-- App 内置更新地址：`https://gitee.com/YUN73R/NeoTV/raw/main/version.json`（Gitee 国内可达，自动同步 GitHub 的 `version.json`）；
-- APK 放在 **GitHub Releases 附件**（标签 `v<versionName>`，文件名 `app-release.apk`），`version.json` 的 `apkUrl` 指向该直链。
+- App 内置更新地址：`https://gitee.com/YUN73R/NeoTV/raw/main/version.json`（Gitee 国内可达）；
+- APK 放在 **Gitee Releases 附件**（标签 `v<versionName>`，文件名 `app-release.apk`），`version.json` 的 `apkUrl` 指向该直链。
 
 完整版本记录见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -327,7 +327,7 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
       {
         "versionCode": 3,
         "versionName": "1.1.0",
-        "apkUrl": "https://github.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
+        "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
         "changelog": "1. 本次更新内容\n2. 另一条"
       }
       ```
