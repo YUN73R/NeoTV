@@ -43,7 +43,8 @@ echo "版本 $VNAME · tag $TAG · 包 $APK"
 
 # 把 changelog 里的 \n 转成真实换行，再做 JSON 转义（反斜杠、引号、换行）
 esc_json() {
-  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r$//' | awk '{printf "%s\\n", $0}' | sed 's/\\n$//'
+  # version.json 里用字面量 \n 表示换行：先还原为真实换行，再做 JSON 转义
+  printf '%s' "$1" | sed 's/\\n/\n/g' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\r$//' | awk '{printf "%s\\n", $0}' | sed 's/\\n$//'
 }
 CHANGELOG_JSON=$(esc_json "$CHANGELOG")
 
