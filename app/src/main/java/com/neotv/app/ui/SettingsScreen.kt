@@ -3,6 +3,7 @@ package com.neotv.app.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,8 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -51,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neotv.app.config.AppConfig
@@ -59,6 +64,9 @@ import com.neotv.app.config.SourceSite
 import com.neotv.app.data.LiveSource
 import com.neotv.app.data.UpdateManager
 import com.neotv.app.focus.FocusBoundaryState
+import com.neotv.app.lan.LanInputKind
+import com.neotv.app.lan.LanInputServer
+import com.neotv.app.lan.QrCode
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.Background
 import com.neotv.app.theme.BackgroundTop
@@ -672,8 +680,9 @@ fun SettingsScreen(
                         Color.White.copy(alpha = 0.08f),
                     )
                 ) },
-                    // 通栏行宽度大，放大倍率收小，避免聚焦时超出页面左右安全边界被裁切
-                    focusScale = 1.02f,
+                    // 通栏行宽度约为上方卡片的两倍，按相同视觉外扩量（每边约 4dp）收小倍率，
+                    // 与上方卡片聚焦幅度一致，也不会顶到屏幕左右边缘
+                    focusScale = 1.01f,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) { active ->
                     Row(
@@ -711,7 +720,7 @@ fun SettingsScreen(
                         Color.White.copy(alpha = 0.08f),
                     )
                 ) },
-                    focusScale = 1.02f,
+                    focusScale = 1.01f,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) { active ->
                     Row(
@@ -804,6 +813,75 @@ fun SettingsScreen(
 private fun formatLiveTime(ms: Long): String =
     java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(ms))
 
+/** 手机扫码填写区：仅展示二维码与局域网地址，不参与遥控器焦点链路 */
+@Composable
+private fun PhoneQrCard(
+    qrMatrix: Array<BooleanArray>?,
+    lanDisplay: String?,
+    phoneHint: String,
+    phoneReceived: Boolean,
+    desc: String,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceLight.copy(alpha = 0.40f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val matrix = qrMatrix
+        if (matrix != null) {
+            Canvas(
+                Modifier.size(148.dp).clip(RoundedCornerShape(8.dp)).background(Color.White)
+            ) {
+                val total = matrix.size + 8 // 四周各 4 模块静区
+                val cell = size.minDimension / total
+                val pad = cell * 4
+                for (y in matrix.indices) {
+                    for (x in matrix[y].indices) {
+                        if (matrix[y][x]) {
+                            drawRect(
+                                color = Color.Black,
+                                topLeft = Offset(pad + x * cell, pad + y * cell),
+                                size = Size(cell + 0.6f, cell + 0.6f),
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            Box(
+                Modifier.size(148.dp).clip(RoundedCornerShape(8.dp)).background(Color.White),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("…", color = Color.Gray, fontSize = 20.sp)
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("手机扫码填写", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(desc, color = TextSecondary, fontSize = 11.5.sp, lineHeight = 16.sp)
+            Spacer(Modifier.height(8.dp))
+            lanDisplay?.let {
+                Text(
+                    it, color = Gold, fontSize = 11.5.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                phoneHint,
+                color = if (phoneReceived) Accent else TextSecondary,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 /** 添加自定义播放源弹层：名称 + 接口地址，填写完成后保存 */
 @Composable
 private fun AddSourceDialog(
@@ -813,11 +891,38 @@ private fun AddSourceDialog(
     var name by remember { mutableStateOf("") }
     var api by remember { mutableStateOf("") }
     var errorHint by remember { mutableStateOf<String?>(null) }
+    // 手机扫码填写：电视临时开局域网服务并显示二维码，收到提交后回填输入框
+    var qrMatrix by remember { mutableStateOf<Array<BooleanArray>?>(null) }
+    var lanDisplay by remember { mutableStateOf<String?>(null) }
+    var phoneHint by remember { mutableStateOf("正在准备手机填写…") }
+    var phoneReceived by remember { mutableStateOf(false) }
     val nameRequester = remember { FocusRequester() }
     val apiRequester = remember { FocusRequester() }
     val cancelRequester = remember { FocusRequester() }
     val saveRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+
+    DisposableEffect(Unit) {
+        val server = LanInputServer(
+            onReceive = { receivedName, receivedApi ->
+                name = receivedName
+                api = receivedApi
+                errorHint = null
+                phoneReceived = true
+                phoneHint = "已收到手机发送的内容，请核对后保存"
+            },
+            kind = LanInputKind.CUSTOM_SOURCE,
+        )
+        if (server.start()) {
+            val addr = server.address
+            lanDisplay = addr?.substringBefore("/?")
+            qrMatrix = addr?.let { QrCode.encodeM(it) }
+            phoneHint = "扫码或在手机浏览器打开上方地址"
+        } else {
+            phoneHint = "局域网服务不可用，请直接用遥控器输入"
+        }
+        onDispose { server.stop() }
+    }
 
     LaunchedEffect(Unit) {
         delay(120)
@@ -851,6 +956,13 @@ private fun AddSourceDialog(
                 Spacer(Modifier.width(8.dp))
                 Text("添加自定义播放源", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
             }
+            PhoneQrCard(
+                qrMatrix = qrMatrix,
+                lanDisplay = lanDisplay,
+                phoneHint = phoneHint,
+                phoneReceived = phoneReceived,
+                desc = "扫码后在手机浏览器粘贴名称和接口地址，一键发送到电视",
+            )
             Text("名称", color = TextSecondary, fontSize = 12.sp)
             PlainInput(
                 value = name, onValueChange = { name = it; errorHint = null },
@@ -933,11 +1045,37 @@ private fun M3uDialog(
 ) {
     var nameText by remember { mutableStateOf("") }
     var urlText by remember { mutableStateOf("") }
+    // 手机扫码填写：电视临时开局域网服务并显示二维码，收到提交后回填输入框
+    var qrMatrix by remember { mutableStateOf<Array<BooleanArray>?>(null) }
+    var lanDisplay by remember { mutableStateOf<String?>(null) }
+    var phoneHint by remember { mutableStateOf("正在准备手机填写…") }
+    var phoneReceived by remember { mutableStateOf(false) }
     val nameRequester = remember { FocusRequester() }
     val inputRequester = remember { FocusRequester() }
     val cancelRequester = remember { FocusRequester() }
     val saveRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+
+    DisposableEffect(Unit) {
+        val server = LanInputServer(
+            onReceive = { name, url ->
+                nameText = name
+                urlText = url
+                phoneReceived = true
+                phoneHint = "已收到手机发送的内容，请核对后保存"
+            },
+            kind = LanInputKind.LIVE_SOURCE,
+        )
+        if (server.start()) {
+            val addr = server.address
+            lanDisplay = addr?.substringBefore("/?")
+            qrMatrix = addr?.let { QrCode.encodeM(it) }
+            phoneHint = "扫码或在手机浏览器打开上方地址"
+        } else {
+            phoneHint = "局域网服务不可用，请直接用遥控器输入"
+        }
+        onDispose { server.stop() }
+    }
 
     LaunchedEffect(Unit) {
         delay(120)
@@ -968,6 +1106,13 @@ private fun M3uDialog(
             Text(
                 "填写名称与完整 m3u/m3u8 地址，保存后会加入直播源列表并立即切换过去。",
                 color = TextSecondary, fontSize = 12.sp, lineHeight = 17.sp,
+            )
+            PhoneQrCard(
+                qrMatrix = qrMatrix,
+                lanDisplay = lanDisplay,
+                phoneHint = phoneHint,
+                phoneReceived = phoneReceived,
+                desc = "扫码后在手机浏览器粘贴长地址，一键发送到电视",
             )
             PlainInput(
                 value = nameText, onValueChange = { nameText = it },

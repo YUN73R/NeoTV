@@ -13,7 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -101,7 +101,7 @@ fun NeoTVApp(
 
     var route by remember { mutableStateOf<Route>(Route.Home) }
     // 首页滚动位置 / 选中频道提到顶层：进入详情再返回时不丢滚动位置与选中态
-    val homeListState = rememberLazyListState()
+    val homeScrollState = rememberScrollState()
     var homeTab by remember { mutableStateOf("精选") }
     val focusMemory = remember { FocusMemory() }
     // 推荐页筛选 / 列表 / 滚动 / 焦点都提到顶层：进详情再返回不丢状态
@@ -272,7 +272,7 @@ fun NeoTVApp(
             onFavoritesClick = { route = Route.Favorites },
             onHistoryClick = { route = Route.History },
             onSettingsClick = { route = Route.Settings },
-            listState = homeListState,
+            scrollState = homeScrollState,
             activeTab = homeTab,
             onActiveTabChange = { homeTab = it },
             focusTargetId = focusMemory.snapshot(),

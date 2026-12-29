@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.ScrollableState
@@ -138,6 +139,28 @@ suspend fun LazyListState.moveItemToCenter(
     }
 }
 
+/** 普通滚动容器（ScrollState）居中：target 为滚动内容里的绝对像素位置，animated=false 瞬时对齐 */
+suspend fun ScrollState.scrollToCenter(
+    target: Float,
+    animated: Boolean,
+    durationMs: Int = 300,
+) {
+    val max = maxValue.toFloat()
+    if (max <= 0f) return
+    val delta = target.coerceIn(0f, max) - value
+    if (abs(delta) <= 1f) return
+    if (delta > 0f && !canScrollForward) return
+    if (delta < 0f && !canScrollBackward) return
+    if (animated) {
+        animateScrollBy(
+            value = delta,
+            animationSpec = tween(durationMs, easing = TvFocus.SCROLL_EASING),
+        )
+    } else {
+        scroll { scrollBy(delta) }
+    }
+}
+
 /** 网格纵向居中：animated=false 时瞬时对齐，连发按键时紧跟焦点不滞后 */
 suspend fun LazyGridState.moveItemToCenter(
     index: Int,
@@ -203,6 +226,24 @@ class FocusCentering(private val scope: CoroutineScope) {
                     topInsetPx = topInsetPx, bottomInsetPx = bottomInsetPx,
                 )
             }
+        }
+    }
+
+    /**
+     * 普通纵向滚动容器（ScrollState）的居中跟随：语义与 [centerList] 一致——
+     * 单独按动走 300ms 缓动，按住连发瞬时对齐；目标为滚动内容的绝对像素偏移。
+     */
+    fun centerScroll(
+        state: ScrollState,
+        target: Float,
+        durationMs: Int = 300,
+    ) {
+        val now = SystemClock.uptimeMillis()
+        val rapid = now - lastChangeAt < RAPID_MS
+        lastChangeAt = now
+        job?.cancel()
+        job = scope.launch {
+            state.scrollToCenter(target, animated = !rapid, durationMs = durationMs)
         }
     }
 

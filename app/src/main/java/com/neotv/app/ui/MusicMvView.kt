@@ -94,8 +94,8 @@ internal fun MusicMvView(
 
     LaunchedEffect(Unit) {
         delay(60)
-        repeat(10) {
-            if (runCatching { keyRequester.requestFocus() }.isSuccess) return@repeat
+        for (i in 0 until 10) {
+            if (runCatching { keyRequester.requestFocus() }.isSuccess) break
             delay(40)
         }
     }
@@ -113,13 +113,13 @@ internal fun MusicMvView(
         centerIconVisible = false
     }
 
-    // 播放 2.4 秒后自动隐藏标题与操作提示；暂停时保持显示
+    // 播放 3 秒后自动隐藏标题与操作提示；暂停时保持显示
     LaunchedEffect(url, paused) {
         if (url.isNullOrBlank() || paused) {
             overlayVisible = true
             return@LaunchedEffect
         }
-        delay(2400)
+        delay(3000)
         overlayVisible = false
     }
 

@@ -12,6 +12,13 @@ kotlin {
     }
 }
 
+// 正式版签名口令：从本机 ~/.gradle/gradle.properties 或环境变量读取，不写入仓库。
+// 未配置时不影响 debug 构建，但 assembleRelease 会因空口令失败，避免误发未签名包。
+val releaseStorePassword: String? = findProperty("neotv.storePassword") as String?
+    ?: System.getenv("NEOTV_STORE_PASSWORD")
+val releaseKeyPassword: String? = findProperty("neotv.keyPassword") as String?
+    ?: System.getenv("NEOTV_KEY_PASSWORD")
+
 android {
     namespace = "com.neotv.app"
     compileSdk = 36
@@ -20,17 +27,21 @@ android {
         applicationId = "com.neotv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+
+        // 仅保留 ARM 架构（arm64-v8a / armeabi-v7a），不打 x86 / x86_64
+        ndk {
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
     }
 
-    // 正式版签名（个人自用项目，密钥随仓库保存；发布时请勿外传 keystore）
     signingConfigs {
         create("release") {
             storeFile = file("neotv-release.jks")
-            storePassword = "neotv2026"
+            storePassword = releaseStorePassword.orEmpty()
             keyAlias = "neotv"
-            keyPassword = "neotv2026"
+            keyPassword = releaseKeyPassword.orEmpty()
         }
     }
 

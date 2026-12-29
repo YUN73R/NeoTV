@@ -1,11 +1,17 @@
 package com.neotv.app.model
 
+import androidx.compose.runtime.Immutable
+
 /**
  * 统一媒体模型：首页卡片、详情、播放页共用。
  *
  * 元数据来自豆瓣（标题/海报/评分/简介），播放地址来自播放源配置；
  * sourceUrl 在选中剧集后填入，kind 决定播放形态。
+ *
+ * 标 @Immutable：实例字段全部只读、列表按不可变使用，
+ * 让 Compose 能对各页面里大量复用它的卡片/行做跳过重组（首页整页常驻组合后尤其关键）。
  */
+@Immutable
 data class MediaItem(
     val id: String,
     val title: String,
@@ -67,4 +73,5 @@ data class MediaDetail(
 )
 
 /** 首页一个横向分类行 */
+@Immutable
 data class MediaRow(val title: String, val items: List<MediaItem>)

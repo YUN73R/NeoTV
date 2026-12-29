@@ -16,6 +16,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,22 +34,25 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -78,8 +82,11 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -186,6 +193,33 @@ private val GlassCorner = 22.dp
  *  - focusTargetId 无 key 快照一次，切断「回写→滚动→跳变」闭环
  *  - 每个分类是一个横向 LazyRow（TV 标准：左右换片、上下换行），原生平滑滚动
  */
+/** 记录首页每一行在滚动内容中的位置/高度：所有行常驻组合后，切换焦点时按行中心计算滚动目标 */
+private class HomeRowMetrics {
+    val tops = HashMap<String, Float>()
+    val heights = HashMap<String, Float>()
+    var viewportHeight: Float = 0f
+
+    fun record(key: String, coords: LayoutCoordinates) {
+        tops[key] = coords.positionInParent().y
+        heights[key] = coords.size.height.toFloat()
+    }
+}
+
+/** 行列表的稳定包装：配合 @Immutable 的 MediaItem/MediaRow，避免首页其它状态变化时带着整页行重组 */
+@Immutable
+private class HomeRowsHolder(val rows: List<MediaRow>)
+
+/** 单行渲染需要的稳定数据（不含回调）：内容不变时整行可跳过重组 */
+@Immutable
+private class HomeRowModel(
+    val title: String,
+    val items: List<MediaItem>,
+    val prevRowTitle: String?,
+    val prevRowLastKey: String?,
+    val nextRowTitle: String?,
+    val nextRowFirstKey: String?,
+)
+
 @Composable
 fun HomeScreen(
     banner: List<MediaItem>,
@@ -200,7 +234,7 @@ fun HomeScreen(
     onHistoryClick: () -> Unit = {},
     onSettingsClick: () -> Unit = {},
     modifier: Modifier = Modifier,
-    listState: LazyListState = rememberLazyListState(),
+    scrollState: ScrollState = rememberScrollState(),
     activeTab: String = "精选",
     onActiveTabChange: (String) -> Unit = {},
     focusTargetId: String? = null,
@@ -214,18 +248,40 @@ fun HomeScreen(
     val activeTabRequester = remember { FocusRequester() }
     // 纵向跟随居中：单独按动带缓动，按住连发瞬时紧跟焦点
     val verticalFollower = rememberFocusCentering()
+    // 每行在滚动内容里的位置/高度：整页行常驻组合后，切换焦点按行中心算滚动目标
+    val rowMetrics = remember { HomeRowMetrics() }
 
     // 焦点是否在下方内容列表（Banner / 海报卡）：只在这个布尔切换时触发重组
     var focusInList by remember { mutableStateOf(false) }
     var tabFocusTick by remember { mutableIntStateOf(0) }
 
-    val rowColumnIndex = remember(rows, banner.isNotEmpty(), loading) {
-        val base = (if (banner.isNotEmpty()) 1 else 0) + (if (loading) 1 else 0)
-        rows.mapIndexed { index, row -> row.title to base + index }.toMap()
-    }
-
     // 已经完成纵向居中的行：同一行内左右切换焦点时不再动纵向列表，只有换行才平滑居中
     var anchoredRow by remember { mutableStateOf<String?>(null) }
+
+    // 行数据包一层稳定容器，配合 @Immutable 的 MediaItem/MediaRow，让行在首页其它状态变化时跳过重组
+    val rowsHolder = remember(rows) { HomeRowsHolder(rows) }
+    val rowModels = remember(rowsHolder, initialTarget, banner.isNotEmpty(), loading) {
+        val list = rowsHolder.rows
+        list.mapIndexed { index, row ->
+            val prevRow = list.getOrNull(index - 1)
+            val nextRow = list.getOrNull(index + 1)
+            HomeRowModel(
+                title = row.title,
+                items = row.items,
+                prevRowTitle = prevRow?.title,
+                prevRowLastKey = prevRow?.let { pr ->
+                    pr.items.lastOrNull()?.let { "card_${pr.title}_${it.id}" }
+                },
+                nextRowTitle = nextRow?.title,
+                nextRowFirstKey = nextRow?.let { nr ->
+                    nr.items.firstOrNull()?.let { "card_${nr.title}_${it.id}" }
+                },
+            )
+        }
+    }
+
+    // 跨行循环目标卡片的 key：各行按自己的 key 前缀派生读取，只有目标行会因此重组
+    val pendingFocusKeyState = remember { mutableStateOf<String?>(null) }
 
     val reportFocus: (String) -> Unit = { id ->
         val inList = id.startsWith("card_") || id.startsWith("banner_")
@@ -244,40 +300,57 @@ fun HomeScreen(
             val rowTitle = if (id.startsWith("banner_")) {
                 null
             } else {
-                rows.firstOrNull { id.startsWith("card_${it.title}_") }?.title
+                rowModels.firstOrNull { id.startsWith("card_${it.title}_") }?.title
             }
             val rowKey = if (id.startsWith("banner_")) "__hero__" else rowTitle?.let { "row_$it" }
             if (rowKey != null && rowKey != anchoredRow) {
                 anchoredRow = rowKey
-                val column = if (rowKey == "__hero__") 0 else rowColumnIndex[rowTitle]
-                if (column != null) {
+                val top = rowMetrics.tops[rowKey]
+                val viewport = rowMetrics.viewportHeight
+                if (top != null && viewport > 0f) {
+                    val h = rowMetrics.heights[rowKey] ?: 0f
                     // 整行滚到可见区域正中：单次按动带缓动；按住连发时瞬时紧跟焦点，不卡顿不掉出视口
-                    verticalFollower.centerList(listState, column)
+                    verticalFollower.centerScroll(scrollState, top + h / 2f - viewport / 2f)
                 }
             }
         }
         onFocusChanged(id)
     }
+    // 行只拿稳定引用：首页自身重组（频道切换、焦点进出列表、弹窗过渡）时不带着整页行一起重组
+    val latestReportFocus = rememberUpdatedState(reportFocus)
+    val rowsOnFocusChanged = remember { { id: String -> latestReportFocus.value(id) } }
+    val latestItemClick = rememberUpdatedState(onItemClick)
+    val rowsOnItemClick = remember { { item: MediaItem -> latestItemClick.value(item) } }
+    val clearPendingFocus = remember { { pendingFocusKeyState.value = null } }
+    val requestCardFocus = remember { { _: String, key: String -> pendingFocusKeyState.value = key } }
 
     // 数据 / 加载态变化后列表结构变了，之前记录的行锚点失效
     LaunchedEffect(rows, banner, loading) { anchoredRow = null }
-    // 行首/行尾左右循环时，等待目标卡片自己请求焦点
-    var pendingFocusKey by remember { mutableStateOf<String?>(null) }
 
     fun scrollToTab(title: String) {
-        val target = if (title == "精选") 0 else rowColumnIndex[title]
-        if (target != null) scope.launch { listState.animateScrollToItem(target) }
+        val target = if (title == "精选") {
+            0
+        } else {
+            rowMetrics.tops["row_$title"]?.minus(with(density) { 14.dp.toPx() })?.toInt()
+        }
+        if (target != null) scope.launch { scrollState.animateScrollTo(target.coerceAtLeast(0)) }
         anchoredRow = null
     }
 
-    // 跨行循环：必要时先纵向滚到目标行，再让该行首/尾卡片接管焦点
-    fun requestCardFocus(rowTitle: String, key: String) {
-        val column = rowColumnIndex[rowTitle] ?: return
-        scope.launch {
-            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == column }
-            if (!visible) listState.animateScrollToItem(column)
-            pendingFocusKey = key
+    // 首次数据到达时先出首行，其余行逐帧补齐：避免一帧内组合全部分类造成长帧卡顿；
+    // 补齐后所有行常驻组合，纵向滚动只做位移，不再临时组合新行
+    var revealedRows by remember { mutableIntStateOf(0) }
+    LaunchedEffect(rows) {
+        if (rows.isEmpty()) {
+            revealedRows = 0
+            return@LaunchedEffect
         }
+        if (revealedRows == 0) revealedRows = 1
+        while (revealedRows < rows.size) {
+            withFrameNanos { }
+            revealedRows += 1
+        }
+        if (revealedRows > rows.size) revealedRows = rows.size
     }
 
     // 首页退出询问：一次返回弹出确认弹窗；弹窗已弹出时再按返回只关闭弹窗，需点「退出」才真正退出
@@ -304,7 +377,7 @@ fun HomeScreen(
     fun listScrolledDown(): Boolean {
         // 轻微滚动不动：超过约 120dp 才算「滚动条在下面」，避免顶部附近一按返回就猛跳回顶
         val threshold = with(density) { 120.dp.toPx() }
-        return listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > threshold
+        return scrollState.value > threshold
     }
 
     // 弹窗已弹出时再按返回只关闭弹窗（不直接退出应用）；否则只要列表滚动条在下面（不管焦点在哪），
@@ -316,7 +389,7 @@ fun HomeScreen(
             listScrolledDown() -> {
                 tabFocusTick++
                 anchoredRow = null
-                scope.launch { listState.animateScrollToItem(0) }
+                scope.launch { scrollState.animateScrollTo(0) }
             }
             focusInList -> {
                 tabFocusTick++
@@ -360,10 +433,25 @@ fun HomeScreen(
 
     // 顶栏 + 列表上下排布：列表的焦点分组必须从顶栏下方开始，否则二维焦点搜索从频道条
     // 按下键时，整屏 LazyColumn 的分组矩形与频道条重叠，会被判定为「不在下方」而移不出去。
+    // 弹窗海报列表按 banner/rows 缓存，避免首页每次重组都重新 flatMap/distinct
+    val exitPosters = remember(banner, rows) {
+        (banner + rows.flatMap { it.items })
+            .filter { it.posterUrl.isNotBlank() }
+            .distinctBy { it.id }
+            .take(3)
+    }
     Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier.fillMaxSize()
-            .graphicsLayer { renderEffect = glassEffectState.value },
+            // 液态玻璃 RenderEffect 只在退出确认弹窗挂载期间附加到整页图层；
+            // 平时不加这个图层，避免首页列表滚动时整页被强制走额外图层合成而掉帧
+            .then(
+                if (dialogMounted) {
+                    Modifier.graphicsLayer { renderEffect = glassEffectState.value }
+                } else {
+                    Modifier
+                }
+            ),
     ) {
         HomeHeader(
             activeTab = activeTab,
@@ -384,70 +472,69 @@ fun HomeScreen(
             onFocusChanged = reportFocus,
         )
 
-        Box(Modifier.fillMaxWidth().weight(1f)) {
-            // 禁用系统瞬时 bringIntoView，纵向居中由 reportFocus 里 animateCenterItem 平滑驱动
+        Box(
+            Modifier.fillMaxWidth().weight(1f)
+                .onSizeChanged { rowMetrics.viewportHeight = it.height.toFloat() }
+        ) {
+            // 禁用系统瞬时 bringIntoView，纵向居中由 reportFocus 按行位置平滑驱动
             ManualBringIntoView {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().verticalFocusFallback(listState),
-                    contentPadding = PaddingValues(top = 14.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(NovaDimens.SectionGap),
+                // 所有分类行常驻组合（行数固定较少），上下换行只滚动位移、不临时组合新行，
+                // 避免原来 LazyColumn 滚入新行时一帧内组合整行卡片造成的明显卡顿
+                // 用显式 Spacer 复刻原 LazyColumn 的 contentPadding(top=14,bottom=32)
+                // + spacedBy(SectionGap)：若沿用 Arrangement.spacedBy，首尾 Spacer 也会被
+                // 插入 22dp 间距，导致口碑榜 Banner 上下留白凭空各多出 22dp
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                        .verticalFocusFallback(scrollState)
+                        .verticalScroll(scrollState),
                 ) {
+                    Spacer(Modifier.height(14.dp))
                     if (banner.isNotEmpty()) {
-                        item(key = "__hero__") {
-                            HeroBanner(
-                                items = banner,
-                                focusTargetId = initialTarget,
-                                upFocus = activeTabRequester,
-                                onFocused = { reportFocus(it) },
-                                onClick = { onItemClick(it) },
-                            )
-                        }
+                        HeroBanner(
+                            items = banner,
+                            focusTargetId = initialTarget,
+                            upFocus = activeTabRequester,
+                            onFocused = rowsOnFocusChanged,
+                            onClick = rowsOnItemClick,
+                            modifier = Modifier.onGloballyPositioned { rowMetrics.record("__hero__", it) },
+                        )
+                        Spacer(Modifier.height(NovaDimens.SectionGap))
                     }
 
                     if (loading) {
-                        item(key = "__loading__") {
-                            HomeSkeleton()
-                        }
+                        HomeSkeleton(
+                            modifier = Modifier.onGloballyPositioned { rowMetrics.record("__loading__", it) }
+                        )
                     } else if (rows.isEmpty()) {
-                        item(key = "__empty__") {
-                            Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("豆瓣暂时没有返回内容", color = OnSurface, fontSize = 17.sp,
-                                        fontWeight = FontWeight.Medium)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text("检查网络后重新打开应用", color = TextSecondary, fontSize = 13.sp)
-                                }
+                        Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("豆瓣暂时没有返回内容", color = OnSurface, fontSize = 17.sp,
+                                    fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(6.dp))
+                                Text("检查网络后重新打开应用", color = TextSecondary, fontSize = 13.sp)
                             }
                         }
                     } else {
-                        rows.forEachIndexed { rowIndex, row ->
-                            val prevRow = rows.getOrNull(rowIndex - 1)
-                            val nextRow = rows.getOrNull(rowIndex + 1)
-                            item(key = "row_${row.title}") {
+                        rowModels.forEachIndexed { rowIndex, model ->
+                            if (rowIndex < revealedRows) {
+                                if (rowIndex > 0) Spacer(Modifier.height(NovaDimens.SectionGap))
                                 ContentRow(
-                                    title = row.title,
-                                    count = row.items.size,
-                                    items = row.items,
+                                    row = model,
                                     initialTarget = initialTarget,
-                                    pendingFocusKey = pendingFocusKey,
-                                    onClearPendingFocus = { pendingFocusKey = null },
-                                    onRequestFocus = { targetTitle, key -> requestCardFocus(targetTitle, key) },
-                                    prevRowTitle = prevRow?.title,
-                                    prevRowLastKey = prevRow?.let { pr ->
-                                        pr.items.lastOrNull()?.let { "card_${pr.title}_${it.id}" }
-                                    },
-                                    nextRowTitle = nextRow?.title,
-                                    nextRowFirstKey = nextRow?.let { nr ->
-                                        nr.items.firstOrNull()?.let { "card_${nr.title}_${it.id}" }
-                                    },
-                                    onFocusChanged = reportFocus,
-                                    onItemClick = onItemClick,
+                                    pendingFocusKeyState = pendingFocusKeyState,
+                                    onClearPendingFocus = clearPendingFocus,
+                                    onRequestFocus = requestCardFocus,
+                                    onFocusChanged = rowsOnFocusChanged,
+                                    onItemClick = rowsOnItemClick,
                                     topUpFocus = if (rowIndex == 0 && banner.isEmpty()) activeTabRequester else null,
+                                    modifier = Modifier.onGloballyPositioned {
+                                        rowMetrics.record("row_${model.title}", it)
+                                    },
                                 )
                             }
                         }
                     }
+                    Spacer(Modifier.height(32.dp))
                 }
             }
 
@@ -474,10 +561,7 @@ fun HomeScreen(
         // 首页退出确认弹窗：一次返回弹出，点「退出」才真正退出；带显隐过渡动画
         ExitConfirmDialog(
             mounted = dialogMounted,
-            items = (banner + rows.flatMap { it.items })
-                .filter { it.posterUrl.isNotBlank() }
-                .distinctBy { it.id }
-                .take(3),
+            items = exitPosters,
             scrimAlpha = dialogScrimAlpha,
             contentAlpha = dialogContentAlpha,
             contentScale = dialogContentScale,
@@ -1257,6 +1341,7 @@ private fun HeroBanner(
     upFocus: FocusRequester? = null,
     onFocused: (String) -> Unit,
     onClick: (MediaItem) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (items.isEmpty()) return
     val pageCount = (items.size + 1) / 2
@@ -1278,9 +1363,11 @@ private fun HeroBanner(
         focusTarget = target
     }
 
+    // 独立绘制层：上下滚动时 Banner 内容无需重绘，整层直接平移合成
     Column(
-        Modifier.fillMaxWidth().height(NovaDimens.BannerHeight)
+        modifier.fillMaxWidth().height(NovaDimens.BannerHeight)
             .padding(horizontal = NovaDimens.Gutter)
+            .graphicsLayer()
     ) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AnimatedContent(
@@ -1453,11 +1540,13 @@ private fun HeroCard(item: MediaItem, active: Boolean) {
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(4.dp))
-            val meta = listOfNotNull(
-                item.year.takeIf { it.isNotBlank() },
-                item.region.takeIf { it.isNotBlank() },
-                item.genres.replace("/", " · ").takeIf { it.isNotBlank() },
-            ).joinToString(" · ").ifBlank { item.subtitle }
+            val meta = remember(item.year, item.region, item.genres, item.subtitle) {
+                listOfNotNull(
+                    item.year.takeIf { it.isNotBlank() },
+                    item.region.takeIf { it.isNotBlank() },
+                    item.genres.replace("/", " · ").takeIf { it.isNotBlank() },
+                ).joinToString(" · ").ifBlank { item.subtitle }
+            }
             if (meta.isNotBlank()) {
                 Text(
                     text = meta,
@@ -1489,23 +1578,31 @@ private fun HeroCard(item: MediaItem, active: Boolean) {
 /** 横向内容行：一行一个分类，左右换片 */
 @Composable
 private fun ContentRow(
-    title: String,
-    count: Int,
-    items: List<MediaItem>,
+    row: HomeRowModel,
     initialTarget: String?,
-    pendingFocusKey: String?,
+    pendingFocusKeyState: State<String?>,
     onClearPendingFocus: () -> Unit,
     onRequestFocus: (rowTitle: String, key: String) -> Unit,
-    prevRowTitle: String?,
-    prevRowLastKey: String?,
-    nextRowTitle: String?,
-    nextRowFirstKey: String?,
     onFocusChanged: (String) -> Unit,
     onItemClick: (MediaItem) -> Unit,
+    modifier: Modifier = Modifier,
     topUpFocus: FocusRequester? = null,
 ) {
+    val title = row.title
+    val items = row.items
+    val prevRowTitle = row.prevRowTitle
+    val prevRowLastKey = row.prevRowLastKey
+    val nextRowTitle = row.nextRowTitle
+    val nextRowFirstKey = row.nextRowFirstKey
     val rowState = rememberLazyListState()
     val rowFollower = rememberFocusCentering()
+
+    // 只订阅本行自己的 pending key：其它行的跨行循环不会让本行重组
+    val pendingFocusKey by remember(title, pendingFocusKeyState) {
+        derivedStateOf {
+            pendingFocusKeyState.value?.takeIf { it.startsWith("card_${title}_") }
+        }
+    }
 
     fun cardKey(index: Int): String = "card_${title}_${items[index].id}"
 
@@ -1525,15 +1622,15 @@ private fun ContentRow(
     // 跨行循环时目标可能在行尾未组合：先把目标卡滚进组合，FocusableItem 再请求焦点
     LaunchedEffect(pendingFocusKey) {
         val target = pendingFocusKey ?: return@LaunchedEffect
-        val prefix = "card_${title}_"
-        if (!target.startsWith(prefix)) return@LaunchedEffect
         val index = items.indexOfFirst { "card_${title}_${it.id}" == target }
         if (index >= 0 && rowState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
             rowState.animateScrollToItem(index)
         }
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
+    // 独立绘制层：整行（标题 + 一整列海报卡）缓存为一张图层，
+    // 首页上下滚动换行时只需平移合成这张纹理，不再逐张重绘海报/渐变/文字
+    Column(modifier = modifier.fillMaxWidth().graphicsLayer()) {
         Row(
             Modifier.padding(start = NovaDimens.Gutter, end = NovaDimens.Gutter),
             verticalAlignment = Alignment.CenterVertically,
@@ -1544,7 +1641,7 @@ private fun ContentRow(
             Spacer(Modifier.width(8.dp))
             Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(8.dp))
-            Text("$count 部", color = TextSecondary, fontSize = 12.sp)
+            Text("${items.size} 部", color = TextSecondary, fontSize = 12.sp)
         }
         Spacer(Modifier.height(4.dp))
         // 上下各留 8dp：吸收聚焦放大后的溢出，避免卡片/边框被 LazyRow 裁切；
@@ -1667,9 +1764,11 @@ fun PosterCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val meta = listOf(item.region, item.actors)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
+                val meta = remember(item.region, item.actors) {
+                    listOf(item.region, item.actors)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                }
                 if (meta.isNotBlank()) {
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -1719,8 +1818,8 @@ fun PosterCard(
 
 /** 首屏加载骨架：两行占位卡片，避免加载时页面空荡突兀 */
 @Composable
-private fun HomeSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(NovaDimens.SectionGap)) {
+private fun HomeSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(NovaDimens.SectionGap)) {
         Box(
             Modifier.padding(horizontal = NovaDimens.Gutter).fillMaxWidth()
                 .height(NovaDimens.BannerHeight)

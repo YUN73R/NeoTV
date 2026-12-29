@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -41,9 +40,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.neotv.app.R
@@ -52,8 +56,6 @@ import com.neotv.app.model.MusicTrack
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.Gold
-import com.neotv.app.theme.OnSurface
-import com.neotv.app.theme.Surface
 import com.neotv.app.theme.SurfaceLight
 import com.neotv.app.theme.TextSecondary
 import com.neotv.app.theme.TvFocus
@@ -77,20 +79,24 @@ internal fun MusicCatalogView(
     onPlay: (List<MusicTrack>, Int) -> Unit,
     onOpenSinger: () -> Unit,
     playingId: String?,
+    /** 底部为迷你播放器预留的高度（歌单详情全屏显示迷你条时传入） */
+    bottomInset: Dp = 0.dp,
+    /** 列表尾部留白：内容延伸到迷你条下方时，保证末行仍能滚到迷你条上方 */
+    bottomSpacer: Dp = 14.dp,
+    /** 最后一行再按下时进入迷你条；无迷你条时留空吃掉下键防止穿透到下层 */
+    onBottomReached: (() -> Unit)? = null,
+    /** 全屏播放器 / 抽屉覆盖时关闭详情页焦点资格，避免与上层争抢方向焦点 */
+    focusEnabled: Boolean = true,
+    /** 抽屉形态：用与播放队列一致的纯色背景，不再铺 CinemaBackdrop 图片 */
+    solidBackground: Boolean = false,
+    /** 抽屉形态：所有可聚焦项锁死左右方向，与播放队列一样只能上下移动焦点 */
+    horizontalLocked: Boolean = false,
 ) {
+    val compact = solidBackground
     val follower = rememberFocusCentering()
     val topScroll = rememberTopScroll(listState)
     DisposableEffect(Unit) { onDispose { follower.cancel() } }
 
-    val idleBorder = remember {
-        Brush.linearGradient(
-            listOf(
-                Color.White.copy(alpha = 0.20f),
-                Accent.copy(alpha = 0.20f),
-                Color.White.copy(alpha = 0.08f),
-            )
-        )
-    }
     val activeGradient = remember {
         Brush.linearGradient(colorStops = arrayOf(0f to Accent, 0.50f to Accent, 1f to Gold))
     }
@@ -118,9 +124,14 @@ internal fun MusicCatalogView(
             // 详情页吃掉非按钮区域点击，避免鼠标/触屏穿透到下层全屏播放器或列表
             .pointerInput(Unit) { detectTapGestures(onTap = {}) },
     ) {
-        CinemaBackdrop(Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
-        Column(Modifier.fillMaxSize()) {
+        if (solidBackground) {
+            // 抽屉：与播放队列同一套淡淡底图 + 深色底
+            PanelBackdrop(Modifier.fillMaxSize())
+        } else {
+            CinemaBackdrop(Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
+        }
+        Column(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
             // 返回交给遥控器返回键，不放界面返回按钮
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -130,56 +141,68 @@ internal fun MusicCatalogView(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(error ?: "加载失败", color = Color(0xFFFF8080), fontSize = 14.sp)
                         Spacer(Modifier.height(10.dp))
-                        Text("按返回键回到播放器", color = TextSecondary, fontSize = 12.sp)
+                        Text("按返回键返回", color = TextSecondary, fontSize = 12.sp)
                     }
                 }
                 else -> {
                     ManualBringIntoView {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().verticalFocusFallback(listState),
-                            // 横向 20dp 与排行榜详情页一致；顶部留 14dp 避免标题贴边，
-                            // 底部留白仍用尾部占位项，避免 contentPadding.bottom 把居中视口算偏
-                            contentPadding = PaddingValues(start = 20.dp, top = 14.dp, end = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
+                        // 滚动容器上下各内缩 14dp：任意滚动态内容都不会贴到屏幕上下边被裁；
+                        // 首尾项再各留 12/14dp，聚焦放大+光晕也有余量
+                        Box(Modifier.fillMaxSize().padding(vertical = 14.dp)) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize().verticalFocusFallback(listState),
+                                contentPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                             item(key = "catalog_header") {
                                 Column {
-                                    // 信息头部：封面 120dp；右侧文字行高压紧，使「文字 + 按钮」自然高度
-                                    // 不超过封面高度，SpaceBetween 才能保证顶端标题、底端按钮与封面严格齐平
+                                    // 信息头部：抽屉形态用更紧凑的尺寸，右侧 Column 与封面同高 + SpaceBetween，
+                                    // 使顶端标题、底端「播放全部 / 播放热门」按钮与封面上下齐平
                                     Row(
-                                        Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                                        Modifier.fillMaxWidth()
+                                            .height(if (compact) 112.dp else 154.dp)
+                                            .padding(bottom = 10.dp),
                                         verticalAlignment = Alignment.Top,
                                     ) {
-                                        val coverShape = if (page.isSinger) CircleShape else RoundedCornerShape(12.dp)
+                                        val coverShape = if (page.isSinger) CircleShape else RoundedCornerShape(10.dp)
                                         MusicCover(
                                             url = page.coverUrl,
-                                            modifier = Modifier.size(120.dp),
+                                            modifier = Modifier.fillMaxHeight().aspectRatio(1f),
                                             shape = coverShape,
-                                            iconSize = 34.dp,
+                                            iconSize = if (compact) 30.dp else 40.dp,
                                         )
-                                        Spacer(Modifier.width(16.dp))
+                                        Spacer(Modifier.width(if (compact) 14.dp else 16.dp))
                                         Column(
-                                            Modifier.weight(1f).defaultMinSize(minHeight = 120.dp),
+                                            Modifier.weight(1f).fillMaxHeight(),
                                             verticalArrangement = Arrangement.SpaceBetween,
                                         ) {
                                             Column {
-                                                Text(
-                                                    page.title,
-                                                    color = Color.White,
-                                                    fontSize = 20.sp,
-                                                    lineHeight = 24.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (page.subtitle.isNotBlank()) {
-                                                    Spacer(Modifier.height(3.dp))
-                                                    if (!page.isSinger && page.singerMid.isNotBlank()) {
+                                                val singerLine = page.subtitle
+                                                val inlineSinger = !page.isSinger &&
+                                                    singerLine.isNotBlank() && page.singerMid.isNotBlank()
+                                                if (inlineSinger) {
+                                                    // 专辑页：歌手名紧跟在专辑名后面，字体样式不变、仍可点进歌手页
+                                                    Row(
+                                                        Modifier.fillMaxWidth(),
+                                                        verticalAlignment = Alignment.Bottom,
+                                                    ) {
+                                                        Text(
+                                                            page.title,
+                                                            color = Color.White,
+                                                            fontSize = if (compact) 18.sp else 20.sp,
+                                                            lineHeight = if (compact) 22.sp else 24.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false),
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
                                                         FocusableItem(
                                                             isFocusTarget = false,
-                                                            leftBoundary = false, rightBoundary = false,
+                                                            leftBoundary = horizontalLocked, rightBoundary = horizontalLocked,
                                                             upBoundary = true, downBoundary = false,
+                                                            canFocusEnabled = focusEnabled,
                                                             onFocused = { topScroll.scrollToTop() },
                                                             onUpKey = { topScroll.scrollToTop() },
                                                             onClick = onOpenSinger,
@@ -189,7 +212,7 @@ internal fun MusicCatalogView(
                                                             focusScale = 1.02f,
                                                         ) {
                                                             Text(
-                                                                page.subtitle,
+                                                                singerLine,
                                                                 color = TextSecondary,
                                                                 fontSize = 13.sp,
                                                                 lineHeight = 16.sp,
@@ -198,9 +221,21 @@ internal fun MusicCatalogView(
                                                                 overflow = TextOverflow.Ellipsis,
                                                             )
                                                         }
-                                                    } else {
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        page.title,
+                                                        color = Color.White,
+                                                        fontSize = if (compact) 18.sp else 20.sp,
+                                                        lineHeight = if (compact) 22.sp else 24.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    if (singerLine.isNotBlank()) {
+                                                        Spacer(Modifier.height(3.dp))
                                                         Text(
-                                                            page.subtitle,
+                                                            singerLine,
                                                             color = TextSecondary,
                                                             fontSize = 13.sp,
                                                             lineHeight = 16.sp,
@@ -209,11 +244,22 @@ internal fun MusicCatalogView(
                                                         )
                                                     }
                                                 }
+                                                // 发行等元信息：去掉字体默认上下留白、行高居中，上下间距对称
                                                 page.meta.forEach { line ->
-                                                    Spacer(Modifier.height(2.dp))
+                                                    Spacer(Modifier.height(4.dp))
                                                     Text(
-                                                        line, color = TextSecondary,
-                                                        fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1,
+                                                        line,
+                                                        color = TextSecondary,
+                                                        fontSize = 12.sp,
+                                                        lineHeight = 16.sp,
+                                                        maxLines = 1,
+                                                        style = TextStyle(
+                                                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                                            lineHeightStyle = LineHeightStyle(
+                                                                LineHeightStyle.Alignment.Center,
+                                                                LineHeightStyle.Trim.None,
+                                                            ),
+                                                        ),
                                                     )
                                                 }
                                                 Spacer(Modifier.height(4.dp))
@@ -221,11 +267,12 @@ internal fun MusicCatalogView(
                                             if (page.songs.isNotEmpty()) {
                                                 FocusableItem(
                                                     isFocusTarget = false,
-                                                    leftBoundary = false, rightBoundary = false,
+                                                    leftBoundary = horizontalLocked, rightBoundary = horizontalLocked,
                                                     upBoundary = true, downBoundary = false,
-                                                    // 有专辑介绍时让下键自然落到简介，而不是直接跳到第一首歌
-                                                    downFocus = if (page.desc.isNotBlank()) null else rowRequester(0),
+                                                    // 简介已不参与焦点，下键直接落到第一首歌
+                                                    downFocus = rowRequester(0),
                                                     requester = actionRequester,
+                                                    canFocusEnabled = focusEnabled,
                                                     onFocused = {
                                                         onBackToHeader()
                                                         // 焦点回到顶部焦点区时，若列表未到顶则平滑回顶
@@ -233,12 +280,14 @@ internal fun MusicCatalogView(
                                                     },
                                                     onUpKey = { topScroll.scrollToTop() },
                                                     onClick = onPlayAll,
-                                                    shape = RoundedCornerShape(18.dp),
+                                                    shape = RoundedCornerShape(22.dp),
                                                     backgroundColor = Color.Transparent,
                                                     backgroundBrush = activeGradient,
                                                     focusedBackgroundBrush = activeGradientFocused,
                                                     focusScale = 1.02f,
-                                                    modifier = Modifier.width(126.dp).height(36.dp),
+                                                    modifier = Modifier
+                                                        .width(if (compact) 152.dp else 126.dp)
+                                                        .height(if (compact) 44.dp else 36.dp),
                                                 ) {
                                                     Row(
                                                         Modifier.fillMaxSize(),
@@ -249,13 +298,13 @@ internal fun MusicCatalogView(
                                                             painter = painterResource(R.drawable.ic_play_rounded),
                                                             contentDescription = null,
                                                             tint = Color.White,
-                                                            modifier = Modifier.size(16.dp),
+                                                            modifier = Modifier.size(if (compact) 19.dp else 16.dp),
                                                         )
                                                         Spacer(Modifier.width(6.dp))
                                                         Text(
                                                             page.actionText,
                                                             color = Color.White,
-                                                            fontSize = 13.sp,
+                                                            fontSize = if (compact) 15.sp else 13.sp,
                                                             fontWeight = FontWeight.Bold,
                                                             maxLines = 1,
                                                         )
@@ -264,26 +313,21 @@ internal fun MusicCatalogView(
                                             }
                                         }
                                     }
-                                    // 简介：点击展开/收起
+                                    // 简介：默认只留两行、不参与遥控器焦点；保留点击展开/收起，无背景无边框
                                     if (page.desc.isNotBlank()) {
-                                        FocusableItem(
-                                            isFocusTarget = false,
-                                            leftBoundary = true, rightBoundary = true,
-                                            upBoundary = false, downBoundary = false,
-                                            onFocused = { topScroll.scrollToTop() },
-                                            // 展开只向下生长：取消可能在进行中的居中动画，并把列表锁回顶部，
-                                            // 这样不管简介多长，上方封面/标题/播放按钮都不会被推着往上滚走
-                                            onClick = {
-                                                follower.cancel()
-                                                descExpanded = !descExpanded
-                                                topScroll.scrollToTop()
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            backgroundColor = Surface.copy(alpha = 0.5f),
-                                            focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
-                                            restingBorder = idleBorder,
-                                            focusScale = 1.01f,
-                                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+                                        Box(
+                                            Modifier.fillMaxWidth()
+                                                .padding(top = 6.dp, bottom = 2.dp)
+                                                // 用 pointerInput 而非 clickable，避免被系统纳入焦点链
+                                                .pointerInput(Unit) {
+                                                    detectTapGestures(onTap = {
+                                                        // 展开只向下生长：取消居中动画并锁回顶部，
+                                                        // 这样不管简介多长，上方封面/标题/播放按钮都不会被推走
+                                                        follower.cancel()
+                                                        descExpanded = !descExpanded
+                                                        topScroll.scrollToTop()
+                                                    })
+                                                },
                                         ) {
                                             Text(
                                                 page.desc,
@@ -292,7 +336,6 @@ internal fun MusicCatalogView(
                                                 lineHeight = 18.sp,
                                                 maxLines = if (descExpanded) Int.MAX_VALUE else 2,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.fillMaxSize().padding(10.dp),
                                             )
                                         }
                                     }
@@ -315,6 +358,7 @@ internal fun MusicCatalogView(
                                     requester = rowRequester(index),
                                     upBoundary = false,
                                     playing = playingId == item.id,
+                                    canFocusEnabled = focusEnabled,
                                     // 专辑页与歌手页统一用封面左下角数字角标，不显示左侧序号
                                     detailRow = true,
                                     showRankBadge = true,
@@ -323,14 +367,15 @@ internal fun MusicCatalogView(
                                         onRowFocused()
                                         follower.centerList(listState, index + 1)
                                     },
-                                    // 详情页叠在全屏播放器之上、底部 mini 条不可见：最后一行吃掉下键防穿透
-                                    onDownKey = if (index == page.songs.lastIndex) ({}) else null,
+                                    // 有迷你条时最后一行下键进入迷你条；否则吃掉下键防穿透到下层
+                                    onDownKey = if (index == page.songs.lastIndex) (onBottomReached ?: {}) else null,
                                     onPlay = { onPlay(page.songs, index) },
                                 )
                             }
-                            // 与排行榜详情页一致：尾部 14dp 占位代替纵向底 padding，保证居中视口不偏
+                            // 尾部留白作为普通项：内容延伸到迷你条下方，但末行仍可滚到迷你条上方
                             item(key = "catalog_bottom_space") {
-                                Spacer(Modifier.height(14.dp))
+                                Spacer(Modifier.height(bottomSpacer))
+                            }
                             }
                         }
                     }

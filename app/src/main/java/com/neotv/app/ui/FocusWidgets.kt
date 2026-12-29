@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,6 +49,7 @@ import com.neotv.app.theme.Gold
 import com.neotv.app.theme.TvFocus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /** 单个可聚焦项的长按计时状态（不触发重组） */
@@ -61,6 +63,31 @@ private class LongPressHold {
 private const val LONG_PRESS_MS = 480L
 /** 这段间隔内的再次按下视为长按产生的重复事件，不当成新的一次点击 */
 private const val REPEAT_DOWN_GUARD_MS = 300L
+
+/** 单个可聚焦项的交互态（聚焦/悬停/按下）：合并三条采集流，减少每个卡片启动的协程与状态对象 */
+private class InteractionFlags {
+    var focused by mutableStateOf(false)
+    var hovered by mutableStateOf(false)
+    var pressed by mutableStateOf(false)
+}
+
+@Composable
+private fun rememberInteractionFlags(source: MutableInteractionSource): InteractionFlags {
+    val flags = remember { InteractionFlags() }
+    LaunchedEffect(source) {
+        source.interactions.collect { interaction ->
+            when (interaction) {
+                is FocusInteraction.Focus -> flags.focused = true
+                is FocusInteraction.Unfocus -> flags.focused = false
+                is HoverInteraction.Enter -> flags.hovered = true
+                is HoverInteraction.Exit -> flags.hovered = false
+                is PressInteraction.Press -> flags.pressed = true
+                is PressInteraction.Release, is PressInteraction.Cancel -> flags.pressed = false
+            }
+        }
+    }
+    return flags
+}
 
 /**
  * TV 可聚焦项的统一外壳：把焦点视觉、边界拦截、确认键、焦点上报收敛到一处。
@@ -118,6 +145,12 @@ fun FocusableItem(
     onDownKey: (() -> Unit)? = null,
     /** 是否参与方向焦点搜索：悬浮/页脚控件可临时关闭，避免抢走列表向下滚动的焦点 */
     canFocusEnabled: Boolean = true,
+    /**
+     * 以 State 形式提供焦点资格：在 focusProperties lambda 里按需读取（焦点搜索时求值），
+     * 状态变化不触发重组。适合整页播放器这类需要频繁整体开关焦点、又不想整树重组的场景。
+     * 非空时优先于 canFocusEnabled。
+     */
+    canFocusEnabledState: State<Boolean>? = null,
     /** 是否响应触摸/鼠标点击：仅作为整体焦点容器、内部已有可点击子项时设为 false，避免父子重复点击 */
     tapEnabled: Boolean = true,
     /** 长按确定键（约 480ms）；设置后单击改为抬起时触发，避免长按误触单击 */
@@ -139,10 +172,8 @@ fun FocusableItem(
     val longPressHold = remember { LongPressHold() }
     var hadFocus by remember { mutableStateOf(false) }
 
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val isHovered by interactionSource.collectIsHoveredAsState()
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val active = isFocused || isHovered || isPressed
+    val flags = rememberInteractionFlags(interactionSource)
+    val active = flags.focused || flags.hovered || flags.pressed
 
     LaunchedEffect(isFocusTarget) {
         if (isFocusTarget) {
@@ -162,14 +193,17 @@ fun FocusableItem(
     )
     // 边框不做宽度动画：失焦时立刻移除，避免缩到 0 之前出现一闪而过的 hairline
     // 焦点边框渐变：白高光 → 主强调 → 辅助色副强调 → 白高光，让每套主题的辅助色在焦点态里形成过渡
-    val focusBorderBrush = Brush.linearGradient(
-        listOf(
-            Color.White.copy(alpha = 0.95f),
-            Accent.copy(alpha = 0.88f),
-            Gold.copy(alpha = 0.78f),
-            Color.White.copy(alpha = 0.95f),
+    // 按主题色缓存，避免每次卡片重组都重新分配画刷
+    val focusBorderBrush = remember(Accent, Gold) {
+        Brush.linearGradient(
+            listOf(
+                Color.White.copy(alpha = 0.95f),
+                Accent.copy(alpha = 0.88f),
+                Gold.copy(alpha = 0.78f),
+                Color.White.copy(alpha = 0.95f),
+            )
         )
-    )
+    }
     Box(
         modifier = modifier
             // scale 只在 graphicsLayer 的绘制阶段读取：动画每帧只重绘，不触发重组，
@@ -220,7 +254,7 @@ fun FocusableItem(
             .hoverable(interactionSource)
             .focusRequester(focusRequester)
             .focusProperties {
-                canFocus = canFocusEnabled
+                canFocus = canFocusEnabledState?.value ?: canFocusEnabled
                 if (onLeftKey != null || leftBoundary) left = FocusRequester.Cancel
                 if (onRightKey != null || rightBoundary) right = FocusRequester.Cancel
                 // upFocus / downFocus 改由 onKeyEvent 安全调用：

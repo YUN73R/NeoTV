@@ -1,6 +1,6 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
-  "changelog": "1. 全新音乐模块：推荐歌单、新歌速递、精选 MV、排行榜\n2. 全屏播放器：歌词、播放队列、播放模式切换、MV 播放\n3. 专辑 / 歌手 / 榜单详情页与独立搜索页\n4. 迷你播放条、进度记忆续播\n5. 界面与焦点滚动体验优化"
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.2.0/app-release.apk",
+  "changelog": "1. 优化影视首页上下翻与迷你/全屏播放器切换流畅度，迷你条切歌背景改为渐隐渐显\n2. 优化详情页背景与卡片渐变，片库改为一行 6 张并修复筛选焦点顺序\n3. 设置页焦点缩放收紧；添加直播源与自定义播放源支持手机扫码填写\n4. 正式包仅保留 ARM 架构（arm64-v8a / armeabi-v7a），移除 x86 库"
 }

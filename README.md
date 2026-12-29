@@ -139,7 +139,7 @@ NeoTV/
 ├── gradle.properties
 ├── version.json                       # 版本清单（发布更新时改这里，见「发布与更新」）
 ├── publish-release.sh                 # 一键发布脚本（Git Bash 运行，需能访问平台 API）
-├── app/neotv-release.jks              # 正式版签名密钥（请勿外传）
+├── app/neotv-release.jks              # 本地正式版签名密钥（已 gitignore，不随仓库分发）
 ├── CHANGELOG.md                       # 版本更新记录
 ├── LICENSE
 └── README.md
@@ -195,9 +195,16 @@ app/build/outputs/apk/release/neotv-<versionName>-<versionCode>.apk
 
 > 发布到 Release 时附件名统一改为 `app-release.apk`（与 `version.json` 的 `apkUrl` 末尾一致）。
 
-> 说明：项目已在 `app/build.gradle.kts` 配置正式签名（`app/neotv-release.jks`，别名 `neotv`），因此 `assembleRelease` 直接产出**已签名可安装**的 APK。若构建时报 lint 依赖缺失（离线环境），构建配置中已关闭 release 的 lintVital 检查。
+> 说明：项目已在 `app/build.gradle.kts` 配置正式签名（`app/neotv-release.jks`，别名 `neotv`）。密钥文件和口令均**不进仓库**，打包前需在本机 `~/.gradle/gradle.properties`（或环境变量 `NEOTV_STORE_PASSWORD` / `NEOTV_KEY_PASSWORD`）配置：
 >
-> **请妥善保管 `neotv-release.jks`**：以后每次更新都必须用同一个密钥签名，否则用户安装新版会因签名不一致而失败（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
+> ```properties
+> neotv.storePassword=你的仓库口令
+> neotv.keyPassword=你的密钥口令
+> ```
+>
+> 未配置时 `assembleDebug` 正常，`assembleRelease` 会因空口令失败以避免误发未签名包。若构建时报 lint 依赖缺失（离线环境），构建配置中已关闭 release 的 lintVital 检查。
+>
+> **请妥善保管 `neotv-release.jks` 与口令**：以后每次更新都必须用同一个密钥签名，否则用户安装新版会因签名不一致而失败（`INSTALL_FAILED_UPDATE_INCOMPATIBLE`）。
 
 ### 4. 安装到设备
 

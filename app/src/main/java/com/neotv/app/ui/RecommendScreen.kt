@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -30,7 +31,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,16 +48,25 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RadialGradientShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.neotv.app.R
 import com.neotv.app.data.MediaRepository
 import com.neotv.app.data.RecommendPager
 import com.neotv.app.model.MediaItem
@@ -62,6 +74,7 @@ import com.neotv.app.model.RecommendCategory
 import com.neotv.app.model.RecommendMeta
 import com.neotv.app.model.RecommendSort
 import com.neotv.app.theme.Accent
+import com.neotv.app.theme.AccentEnd
 import com.neotv.app.theme.Gold
 import com.neotv.app.theme.Background
 import com.neotv.app.theme.BackgroundTop
@@ -122,7 +135,7 @@ fun RecommendScreen(
 
     // 初始/恢复目标焦点只请求一次：懒加载项滚出视口再回到组合时，不能再次抢焦点
     var initialFocusArmed by remember { mutableStateOf(true) }
-    // 已纵向居中的行（卡片 index / 5）：同一行内左右切换不再滚动，换行才平滑居中
+    // 已纵向居中的行（卡片 index / 6）：同一行内左右切换不再滚动，换行才平滑居中
     var anchoredRow by remember { mutableIntStateOf(-1) }
     // 行首/行尾左右循环时要接管焦点的目标卡片 key
     var pendingFocusKey by remember { mutableStateOf<String?>(null) }
@@ -151,7 +164,7 @@ fun RecommendScreen(
             if (pendingFocusKey == key) pendingFocusKey = null
             val cardIndex = state.items.indexOfFirst { "rec_card_${it.id}" == key }
             if (cardIndex >= 0) {
-                val row = cardIndex / 5
+                val row = cardIndex / 6
                 if (row != anchoredRow) {
                     anchoredRow = row
                     // 网格第 0 项是标题、第 1 项是筛选面板，卡片从第 2 项开始
@@ -311,13 +324,13 @@ fun RecommendScreen(
         // gridState.animateCenterItem 平滑驱动；筛选行的横向 LazyRow 内部自行恢复安全区滚动
         ManualBringIntoView {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
+                columns = GridCells.Fixed(6),
                 state = gridState,
                 modifier = Modifier.fillMaxSize().verticalFocusFallback(gridState),
                 contentPadding = PaddingValues(
                     start = NovaDimens.Gutter, end = NovaDimens.Gutter, top = 10.dp, bottom = 26.dp,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "__rec_header__", span = { GridItemSpan(maxLineSpan) }) {
@@ -336,6 +349,7 @@ fun RecommendScreen(
                         categoryRequesters = categoryRequesters,
                         onFocusChanged = reportFocus,
                         onTopUp = { scrollGridToTop() },
+                        onDownToGrid = { requestCardFocus(0) },
                         onCategorySelect = { id ->
                             if (state.categoryId != id) {
                                 state.categoryId = id
@@ -389,16 +403,16 @@ fun RecommendScreen(
                             key = { _, item -> "rec_card_${item.id}" },
                         ) { index, item ->
                             val key = "rec_card_${item.id}"
-                            val col = index % 5
+                            val col = index % 6
                             // 行首左键 → 上一行末位；行尾右键 → 下一行首位（与首页内容行循环规则一致）
                             val prevIndex = if (col == 0 && index > 0) index - 1 else null
-                            val nextIndex = if ((col == 4 || index == lastIndex) && index < lastIndex) index + 1 else null
-                            PosterCard(
+                            val nextIndex = if ((col == 5 || index == lastIndex) && index < lastIndex) index + 1 else null
+                            RecommendPosterCard(
                                 item = item,
                                 isFocusTarget = (initialFocusArmed && key == initialTarget) ||
                                     key == pendingFocusKey,
                                 isFirst = col == 0 && prevIndex == null,
-                                isLast = (col == 4 || index == lastIndex) && nextIndex == null,
+                                isLast = (col == 5 || index == lastIndex) && nextIndex == null,
                                 onFocused = { reportFocus(key) },
                                 onClick = { onItemClick(item) },
                                 onLeftKey = prevIndex?.let { target -> { requestCardFocus(target) } },
@@ -454,6 +468,7 @@ private fun RecommendFilterPanel(
     categoryRequesters: MutableMap<String, FocusRequester>,
     onFocusChanged: (String) -> Unit,
     onTopUp: () -> Unit,
+    onDownToGrid: () -> Unit,
     onCategorySelect: (String) -> Unit,
     onTypeSelect: (String) -> Unit,
     onAreaSelect: (String) -> Unit,
@@ -469,6 +484,35 @@ private fun RecommendFilterPanel(
             )
         )
     }
+    val scope = rememberCoroutineScope()
+    // 类型/地区/年代/排序四行的焦点目标与横向滚动状态：
+    // 上下键显式按行序跳转，不再依赖系统「水平重叠」焦点搜索（行未对齐时会跳过中间行）。
+    // requester 由每个胶囊按 (row,index) 自行创建并登记到共享表，元数据异步刷新后
+    // 仍与实际附加的节点一一对应，避免重建数组造成旧引用请求焦点失败。
+    val rowRequesters = remember { mutableMapOf<Pair<Int, Int>, FocusRequester>() }
+    val rowListStates = remember { List(4) { LazyListState() } }
+
+    /** fromRow=-1 表示分类行；delta=-1 向上、+1 向下 */
+    fun moveVertical(fromRow: Int, fromIndex: Int, delta: Int) {
+        val targetRow = fromRow + delta
+        if (targetRow == -1) {
+            runCatching { categoryRequesters[state.categoryId]?.requestFocus() }
+            return
+        }
+        val rowCount = listOf(types.size, areas.size, years.size, sorts.size)
+            .getOrNull(targetRow) ?: return
+        if (rowCount == 0) return
+        val targetIndex = fromIndex.coerceIn(0, rowCount - 1)
+        val requester = rowRequesters[targetRow to targetIndex] ?: return
+        scope.launch {
+            val listState = rowListStates[targetRow]
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == targetIndex }) {
+                listState.animateScrollToItem(targetIndex)
+            }
+            requestFocusWithRetry(requester)
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         // 一级分类：电影 / 电视剧 / 综艺
         Row(
@@ -483,11 +527,12 @@ private fun RecommendFilterPanel(
                     isFocusTarget = initialFocusArmed &&
                         (initialTarget == focusKey || (initialTarget == null && index == 0)),
                     leftBoundary = index == 0,
-                    rightBoundary = false,
+                    rightBoundary = index == RecommendCategory.entries.lastIndex,
                     upBoundary = true,
                     downBoundary = false,
                     // 已是最顶行但页面未滚到顶时，再按上键把整页平滑滚回顶部
                     onUpKey = onTopUp,
+                    onDownKey = { moveVertical(-1, index, 1) },
                     onFocused = { onFocusChanged(focusKey) },
                     onClick = { onCategorySelect(category.id) },
                     requester = requester,
@@ -525,6 +570,10 @@ private fun RecommendFilterPanel(
             options = types.map { it to it },
             selectedValue = state.type,
             keyPrefix = "rec_type",
+            rowIndex = 0,
+            requesterMap = rowRequesters,
+            listState = rowListStates[0],
+            onVertical = ::moveVertical,
             initialTarget = initialTarget,
             initialFocusArmed = initialFocusArmed,
             idleBorder = idleBorder,
@@ -536,6 +585,10 @@ private fun RecommendFilterPanel(
             options = areas.map { it to it },
             selectedValue = state.area,
             keyPrefix = "rec_area",
+            rowIndex = 1,
+            requesterMap = rowRequesters,
+            listState = rowListStates[1],
+            onVertical = ::moveVertical,
             initialTarget = initialTarget,
             initialFocusArmed = initialFocusArmed,
             idleBorder = idleBorder,
@@ -547,6 +600,10 @@ private fun RecommendFilterPanel(
             options = years.map { it to it },
             selectedValue = state.year,
             keyPrefix = "rec_year",
+            rowIndex = 2,
+            requesterMap = rowRequesters,
+            listState = rowListStates[2],
+            onVertical = ::moveVertical,
             initialTarget = initialTarget,
             initialFocusArmed = initialFocusArmed,
             idleBorder = idleBorder,
@@ -558,6 +615,11 @@ private fun RecommendFilterPanel(
             options = sorts.map { it.name to it.text },
             selectedValue = state.sort,
             keyPrefix = "rec_sort",
+            rowIndex = 3,
+            requesterMap = rowRequesters,
+            listState = rowListStates[3],
+            onVertical = ::moveVertical,
+            onDownToGrid = onDownToGrid,
             initialTarget = initialTarget,
             initialFocusArmed = initialFocusArmed,
             idleBorder = idleBorder,
@@ -573,6 +635,11 @@ private fun RecommendFilterRow(
     options: List<Pair<String, String>>,
     selectedValue: String,
     keyPrefix: String,
+    rowIndex: Int,
+    requesterMap: MutableMap<Pair<Int, Int>, FocusRequester>,
+    listState: LazyListState,
+    onVertical: (Int, Int, Int) -> Unit,
+    onDownToGrid: () -> Unit = {},
     initialTarget: String?,
     initialFocusArmed: Boolean,
     idleBorder: Brush,
@@ -594,6 +661,7 @@ private fun RecommendFilterRow(
         Box(Modifier.weight(1f)) {
         PaddedBringIntoView {
         LazyRow(
+            state = listState,
             // 左右各留 4dp 内边距（再用 offset 抵消，视觉位置不变），给焦点放大留出溢出空间；
             // 高度撑到 30dp，避免胶囊放大后上下被 LazyRow 自身边界裁掉。
             modifier = Modifier.fillMaxWidth().height(30.dp).offset(x = (-4).dp),
@@ -612,6 +680,11 @@ private fun RecommendFilterRow(
                     rightBoundary = index == options.lastIndex,
                     upBoundary = false,
                     downBoundary = false,
+                    onUpKey = { onVertical(rowIndex, index, -1) },
+                    onDownKey = if (rowIndex < 3) ({ onVertical(rowIndex, index, 1) }) else onDownToGrid,
+                    requester = remember(rowIndex, index) {
+                        requesterMap.getOrPut(rowIndex to index) { FocusRequester() }
+                    },
                     onFocused = { onFocusChanged(focusKey) },
                     onClick = { onSelect(value) },
                     shape = NovaDimens.ShapeControl,
@@ -641,6 +714,139 @@ private fun RecommendFilterRow(
             }
         }
         }
+        }
+    }
+}
+
+/**
+ * 片库专用海报卡：沿用首页 PosterCard 的海报、评分角标、焦点态与柔光，
+ * 仅把底部文字改成三行（片名 / 国别·类型 / 演员），每行单行溢出隐藏，
+ * 不影响首页、搜索等共用 PosterCard 的页面。
+ */
+@Composable
+private fun RecommendPosterCard(
+    item: MediaItem,
+    isFocusTarget: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    onLeftKey: (() -> Unit)? = null,
+    onRightKey: (() -> Unit)? = null,
+) {
+    FocusableItem(
+        isFocusTarget = isFocusTarget,
+        leftBoundary = isFirst && onLeftKey == null,
+        rightBoundary = isLast && onRightKey == null,
+        upBoundary = false, downBoundary = false,
+        onFocused = onFocused, onClick = onClick,
+        onLeftKey = onLeftKey, onRightKey = onRightKey,
+        shape = NovaDimens.ShapePoster, backgroundColor = Surface,
+        focusColor = Color.Transparent, focusScale = 1.06f,
+        modifier = modifier.aspectRatio(2f / 3f),
+    ) { active ->
+        Box(Modifier.fillMaxSize().clip(NovaDimens.ShapePoster)) {
+            Poster(item.posterUrl, ContentScale.Crop)
+
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(118.dp).background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.42f to Color(0x73000000),
+                            1f to Color(0xF2000000),
+                        )
+                    )
+                )
+            )
+            val glowBrush = remember(Accent, AccentEnd) {
+                object : ShaderBrush() {
+                    override fun createShader(size: Size): Shader = RadialGradientShader(
+                        center = Offset(0f, size.height),
+                        radius = size.width * 0.95f,
+                        colors = listOf(
+                            Accent.copy(alpha = 0.34f),
+                            AccentEnd.copy(alpha = 0.14f),
+                            Color.Transparent,
+                        ),
+                    )
+                }
+            }
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(brush = glowBrush) })
+
+            val regionGenres = remember(item.region, item.genres) {
+                listOf(item.region, item.genres)
+                    .flatMap { it.split(" / ") }
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+            }
+            Column(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = 10.dp, end = 10.dp, bottom = 9.dp),
+            ) {
+                Text(
+                    text = item.title,
+                    color = Color.White,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 18.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (regionGenres.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = regionGenres,
+                        color = Color.White.copy(alpha = 0.76f),
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (item.actors.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = item.actors,
+                        color = Color.White.copy(alpha = 0.66f),
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (item.hasRating) {
+                Box(
+                    Modifier.align(Alignment.TopEnd)
+                        .clip(RoundedCornerShape(bottomStart = 8.dp))
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .padding(horizontal = 5.dp, vertical = 2.5.dp),
+                ) {
+                    Text(
+                        text = "★ ${item.rating}",
+                        color = Gold,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            if (active) {
+                Box(
+                    Modifier.align(Alignment.Center).size(40.dp).clip(CircleShape)
+                        .background(Accent.copy(alpha = 0.95f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_play_rounded),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 }

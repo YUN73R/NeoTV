@@ -48,6 +48,7 @@ import com.neotv.app.model.MediaDetail
 import com.neotv.app.model.PlaySource
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.Background
+import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.Gold
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.OnSurface
@@ -96,23 +97,24 @@ fun DetailScreen(
     val posterHeight = if (infoHeightPx > 0) with(density) { infoHeightPx.toDp() } else 270.dp
 
     Box(modifier = modifier.fillMaxSize().background(Background)) {
-        // ---- 背景：海报压暗 + 深色渐隐 ----
-        // 原来用 blur(42.dp) 做高斯模糊背景：整幅大图实时模糊在 TV GPU/低端盒子上开销极高，
-        // 进详情和切页都会掉帧；改成海报低透明度铺底 + 渐变蒙层，观感接近且零模糊成本。
+        // ---- 背景：海报铺满整页 + 由上至下渐隐 ----
+        // 海报比原版略明显一点（0.34 → 0.35），铺满整页；蒙层顶部较轻、越往下越浓，
+        // 让图片从上到下逐渐淡出，底部收尾到稍淡的 BackgroundTop 并完全盖住图片。
+        // 不用高斯模糊：TV GPU/低端盒子实时模糊开销极高，低透明海报 + 蒙层零模糊成本。
         Box(
-            Modifier.fillMaxWidth().height(300.dp)
-                .graphicsLayer { alpha = 0.34f }
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = 0.35f }
         ) {
             Poster(item.posterUrl, ContentScale.Crop)
         }
         Box(
-            Modifier.fillMaxWidth().height(320.dp).background(
+            Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0f to Background.copy(alpha = 0.60f),
-                        0.45f to Background.copy(alpha = 0.82f),
-                        0.85f to Background,
-                        1f to Background,
+                        0f to Background.copy(alpha = 0.38f),
+                        0.45f to Background.copy(alpha = 0.56f),
+                        0.82f to BackgroundTop.copy(alpha = 0.82f),
+                        1f to BackgroundTop,
                     )
                 )
             )

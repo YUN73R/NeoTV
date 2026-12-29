@@ -4,6 +4,7 @@ import android.os.Build
 import android.view.KeyEvent
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -50,6 +51,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -77,6 +80,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -86,6 +90,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -94,6 +99,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -114,6 +120,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.lerp as colorLerp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.random.Random
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -142,6 +149,7 @@ import com.neotv.app.theme.OnSurface
 import com.neotv.app.theme.Surface
 import com.neotv.app.theme.SurfaceLight
 import com.neotv.app.theme.TextSecondary
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -190,6 +198,8 @@ fun MusicScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val musicRootView = LocalView.current
+    val musicFocusManager: FocusManager = LocalFocusManager.current
     var isPlaying by remember { mutableStateOf(false) }
     val manager = remember { PlayerManager(context) }
 
@@ -213,16 +223,29 @@ fun MusicScreen(
     var message by remember { mutableStateOf<String?>(null) }
     var exitConfirm by remember { mutableStateOf(false) }
     var homeFocusRequested by remember { mutableStateOf(false) }
+    // 首页顶部搜索入口是否处于真实获焦（高亮）状态：软键盘收起时可能内部有焦点但视觉高亮被清掉
+    var searchEntryFocused by remember { mutableStateOf(false) }
     // 底部迷你条只在「由播放器返回」或「列表按到最后一行再向下」时启用焦点，
     // 平时不参与方向焦点搜索，否则它会抢走列表向下翻页的焦点
     var miniBarActive by remember { mutableStateOf(false) }
     val miniFocusCount = remember { intArrayOf(0) }
     // 榜单页：焦点是否落在曲目列表上（返回键据此先回顶部并由「播放全部」接管）
     var chartRowFocused by remember { mutableStateOf(false) }
+    // 榜单焦点是否已在最顶部（普通榜=播放全部，MV 榜=第一行；用于 MV 榜返回键退出判定）
+    var chartAtTop by remember { mutableStateOf(false) }
     var chartBackToHeaderTick by remember { mutableIntStateOf(0) }
-    // 专辑 / 歌手详情页（从全屏播放器左下角按钮进入，叠加在播放器之上）
+    // 专辑 / 歌手详情：从全屏播放器左下角按钮进入，以左侧抽屉形式叠在播放器之上；
+    // 歌单详情：从首页歌单卡进入，为全屏子页面（显示迷你条）
     val catalogStack = remember { mutableStateListOf<MusicCatalogTarget>() }
     var catalogTarget by remember { mutableStateOf<MusicCatalogTarget?>(null) }
+    var catalogAsDrawer by remember { mutableStateOf(false) }
+    // 抽屉退出动画期间保留最后一份目标与页面数据，避免闪出加载中/加载失败
+    var catalogDrawerSnapshot by remember { mutableStateOf<MusicCatalogTarget?>(null) }
+    var catalogDrawerOriginSinger by remember { mutableStateOf(false) }
+    val catalogDrawerAnim = remember { Animatable(0f) }
+    var catalogDrawerMounted by remember { mutableStateOf(false) }
+    // 详情页是否由全屏播放器进入：决定返回后落到播放器按钮还是来源列表
+    var catalogFromPlayer by remember { mutableStateOf(false) }
     var catalog by remember { mutableStateOf<MusicCatalogPage?>(null) }
     var catalogLoading by remember { mutableStateOf(false) }
     var catalogError by remember { mutableStateOf<String?>(null) }
@@ -245,8 +268,10 @@ fun MusicScreen(
     var mvReturnMvIndex by remember { mutableIntStateOf(-1) }
     var lyrics by remember { mutableStateOf<List<LyricLine>>(emptyList()) }
     var source by remember { mutableStateOf<MusicPlaySource?>(null) }
-    var positionMs by remember { mutableStateOf(0L) }
-    var durationMs by remember { mutableStateOf(0L) }
+    // 进度/时长用裸 State 对象传给迷你条和全屏播放器：只在各自的小组件内部读取，
+    // 避免 350ms 进度轮询触发整个音乐页（含首页列表/全屏播放器）重组
+    val positionState = remember { mutableStateOf(0L) }
+    val durationState = remember { mutableStateOf(0L) }
     var resolving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var resolveTry by remember { mutableIntStateOf(0) }
@@ -294,8 +319,14 @@ fun MusicScreen(
     // 结果或榜单变化时重建，保证新列表从顶部开始
     val searchListState = remember(searchResults) { LazyListState() }
     val chartListState = remember(chartTopId, chartReloadTick) { LazyListState() }
-    // 专辑/歌手详情页列表状态挂在顶层：返回键需要判断「焦点没动但列表已滚下去」的情况
-    val catalogListState = remember(catalogTarget?.mid) { LazyListState() }
+    // 专辑/歌手详情页列表状态挂在顶层：返回键需要判断「焦点没动但列表已滚下去」的情况；
+    // 抽屉滑出动画期间沿用快照 id，避免列表状态重建导致视图跳回顶部
+    val catalogListKey = if (catalogDrawerMounted) {
+        catalogTarget?.mid ?: catalogDrawerSnapshot?.mid
+    } else {
+        catalogTarget?.mid
+    }
+    val catalogListState = remember(catalogListKey) { LazyListState() }
     // 顶部搜索框 / 各列顶部卡片在焦点区时，把对应列平滑滚回顶部（页面滚动约定）
     val topScroll = rememberTopScroll(homeListState)
     val homeRightTop = rememberTopScroll(homeRightState)
@@ -339,9 +370,13 @@ fun MusicScreen(
     fun revealHomeSection(section: Int) {
         val itemIndex = homeSectionItemIndex(section)
         if (itemIndex < 0) return
+        // 迷你条显示时，区段可视下边界要扣掉它的高度：内容可以铺到迷你条下方，
+        // 但焦点所在区段不能停在迷你条后面
+        val miniReservePx = if (currentIndex >= 0) with(homeDensity) { 76.dp.toPx() } else 0f
         homeOuterRevealJob?.cancel()
         homeOuterRevealJob = uiScope.launch {
             val layout = homeOuterState.layoutInfo
+            val visibleEnd = layout.viewportEndOffset - miniReservePx
             val info = layout.visibleItemsInfo.firstOrNull { it.index == itemIndex }
             if (info == null) {
                 runCatching { homeOuterState.animateScrollToItem(itemIndex) }
@@ -349,8 +384,7 @@ fun MusicScreen(
             }
             val delta = when {
                 info.offset < layout.viewportStartOffset -> info.offset - layout.viewportStartOffset
-                info.offset + info.size > layout.viewportEndOffset ->
-                    info.offset + info.size - layout.viewportEndOffset
+                info.offset + info.size > visibleEnd -> info.offset + info.size - visibleEnd
                 else -> 0
             }
             if (delta != 0) {
@@ -390,14 +424,15 @@ fun MusicScreen(
                     anchoredMvIndex = -1
                     if (anchoredHomeIndex == index) return
                     anchoredHomeIndex = index
-                    homeFollower.centerList(homeListState, index, bottomInsetPx = insetPx)
+                    // 迷你条预留由左列外层统一负责，内层按自身块高居中即可
+                    homeFollower.centerList(homeListState, index)
                 }
                 else -> {
                     homeFollower.cancel()
                     anchoredHomeIndex = -1
                     if (anchoredMvIndex == index) return
                     anchoredMvIndex = index
-                    homeMvFollower.centerList(homeMvState, index, bottomInsetPx = insetPx)
+                    homeMvFollower.centerList(homeMvState, index)
                 }
             }
             return
@@ -433,25 +468,50 @@ fun MusicScreen(
     }
 
     val currentTrack = playlist.getOrNull(currentIndex)
-    val currentLine = remember(lyrics, positionMs) {
-        var idx = -1
-        for (i in lyrics.indices) {
-            if (lyrics[i].timeMs <= positionMs) idx = i else break
+    // 迷你条显示条件：有当前歌曲、未展开全屏、未进入 MV；
+    // 歌单详情（首页进入）继续显示迷你条，专辑/歌手详情以抽屉叠在全屏播放器之上时自然隐藏
+    val miniStripAllowed = currentIndex >= 0 && currentTrack != null &&
+        !playerVisible && !mvVisible &&
+        (catalogTarget == null || (catalogTarget?.isPlaylist == true && !catalogAsDrawer))
+
+    // 专辑/歌手抽屉：像播放队列一样从左侧滑入/滑出，占 60% 宽覆盖在全屏播放器之上
+    LaunchedEffect(catalogAsDrawer) {
+        if (catalogAsDrawer) {
+            catalogDrawerMounted = true
+            catalogDrawerAnim.snapTo(0f)
+            catalogDrawerAnim.animateTo(1f, tween(260, easing = LinearOutSlowInEasing))
+        } else {
+            catalogDrawerAnim.animateTo(0f, tween(220, easing = FastOutLinearInEasing))
+            catalogDrawerMounted = false
         }
-        idx
     }
-    val currentLyricText = if (currentLine in lyrics.indices) lyrics[currentLine].text else ""
-    val progressRatio = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    val miniBarVisible = currentIndex >= 0 && !playerVisible && currentTrack != null
 
     // 迷你条 ↔ 全屏播放器分两段过渡：
     // 0 → 0.5：迷你条向下收走；0.5 → 1：全屏从底部向上展开铺满；收起时完全反向
     val playerTransition = remember { Animatable(if (playerVisible) 1f else 0f) }
-    val playerProgress = playerTransition.value
-    var playerMounted by remember { mutableStateOf(playerVisible) }
+    // 注意：不要在组合阶段读取 playerTransition.value（每帧变化会触发整个 MusicScreen 重组）；
+    // 各处一律在 graphicsLayer / offset lambda 里读取，动画只更新绘制层，不触发重组与重排
+    // 提前把全屏播放器整树组合好、隐藏在屏幕下方（等当前歌单/首屏稳定后再做）：
+    // 首次从迷你条展开时只需播放位移/透明度动画，不再临时组合整棵播放器树（省掉上百毫秒首帧卡顿）
+    var playerPrepared by remember { mutableStateOf(false) }
+    LaunchedEffect(currentTrack?.id) {
+        if (currentTrack == null) {
+            playerPrepared = false
+            return@LaunchedEffect
+        }
+        if (!playerPrepared) {
+            delay(500)
+            playerPrepared = true
+        }
+    }
+    val playerMounted = playerPrepared || playerVisible
+    // 全屏播放器激活态（全屏可见且未被 MV / 专辑抽屉遮挡）：以 State 下沉给播放器，
+    // 焦点资格 / 进度歌词刷新 / 唱片旋转按需开启，切换可见性不触发播放器整树重组
+    val playerActiveState = remember {
+        derivedStateOf { playerVisible && !mvVisible && !catalogAsDrawer }
+    }
     LaunchedEffect(playerVisible) {
         if (playerVisible) {
-            playerMounted = true
             // 先让迷你条完整向下滑出（加速曲线，看得清移动过程），完全移出后再停顿片刻出全屏；
             // 全屏升起用轻欠阻尼弹簧，顶到屏幕上方时轻微回弹落定
             playerTransition.animateTo(0.5f, tween(300, easing = FastOutLinearInEasing))
@@ -462,13 +522,13 @@ fun MusicScreen(
             playerTransition.animateTo(0.5f, tween(300, easing = FastOutLinearInEasing))
             delay(60)
             playerTransition.animateTo(0f, spring(dampingRatio = 0.74f, stiffness = 260f))
-            playerMounted = false
             // 收起动画落定后兜底把焦点交给迷你条，避免弹簧过冲期间焦点落到首页搜索框
             runCatching { miniBarRequester.requestFocus() }
         }
     }
     // 过渡期间迷你条与全屏播放器不同时参与方向焦点搜索；迷你条只在自己可见时参与
-    val miniCanFocus = miniBarActive && !playerVisible && !mvVisible && playerProgress < 0.5f
+    // （miniStripAllowed 已要求 !playerVisible，过渡开始时它就会退出焦点链，无需读取动画进度）
+    val miniCanFocus = miniBarActive && miniStripAllowed
 
     fun move(delta: Int) {
         if (playlist.isEmpty()) return
@@ -476,9 +536,10 @@ fun MusicScreen(
         runCatching { manager.stop() }
         resumeHold = false
         resumePositionMs = 0L
-        currentIndex = if (playMode == PlayMode.SHUFFLE && playlist.size > 1) {
-            // 随机播放：切到除当前曲外的任意一首
-            (currentIndex + 1 + Random.nextInt(playlist.size - 1)) % playlist.size
+        currentIndex = if (playMode == PlayMode.SHUFFLE && delta > 0 && playlist.size > 1) {
+            // 随机播放：只作用于「下一首」，切到除当前曲外的任意一首；上一首仍按顺序退
+            val cur = currentIndex.coerceIn(0, playlist.lastIndex)
+            (cur + 1 + Random.nextInt(playlist.size - 1)) % playlist.size
         } else {
             (currentIndex + delta + playlist.size) % playlist.size
         }
@@ -509,8 +570,8 @@ fun MusicScreen(
         runCatching {
             store.saveMusicQueue(playlist, idx)
             val active = source != null
-            val pos = if (active) manager.currentPositionMs else positionMs
-            val dur = if (active) manager.durationMs else durationMs
+            val pos = if (active) manager.currentPositionMs else positionState.value
+            val dur = if (active) manager.durationMs else durationState.value
             store.saveMusicProgress(pos, dur)
             // 恢复暂停态保存为暂停；其余按用户的播放意图（退出模块的系统暂停不影响）
             store.saveMusicPlaying(if (resumeHold) false else playIntent)
@@ -606,10 +667,25 @@ fun MusicScreen(
             return if (songs.isNotEmpty()) firstItemRequester else searchEntryRequester
         }
 
-        val target = when (view) {
+        val target = when {
+            catalogTarget != null -> {
+                // 歌单详情 LazyColumn 首项是页头（index 0），歌曲行从 index 1 开始，末尾还有留白占位项
+                val songCount = catalog?.songs?.size ?: 0
+                val lastIdx = catalogListState.layoutInfo.visibleItemsInfo
+                    .lastOrNull { it.index in 1..songCount }?.index
+                if (lastIdx != null) {
+                    catalogRowRequesters[lastIdx - 1] ?: catalogActionRequester
+                } else {
+                    catalogActionRequester
+                }
+            }
+            else -> when (view) {
             MusicView.HOME -> homeBottomRequester()
             MusicView.SEARCH -> {
-                val idx = searchListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                // 跳过尾部 search_bottom_space 占位项，只取最后一个可见的歌曲行
+                val songCount = searchResults.size
+                val idx = searchListState.layoutInfo.visibleItemsInfo
+                    .lastOrNull { it.index in 0 until songCount }?.index
                 when {
                     idx == null -> searchInputRequester
                     idx == 0 -> searchFirstRequester
@@ -626,6 +702,7 @@ fun MusicScreen(
                 } else {
                     playAllRequester
                 }
+            }
             }
         }
         uiScope.launch {
@@ -653,7 +730,7 @@ fun MusicScreen(
         resumePositionMs = 0L
         playlist = list
         currentIndex = index
-        playerVisible = true
+        // 所有列表选歌一律只切歌并展示迷你条，不直接展开全屏；全屏只能从迷你条主动进入
         showQueue = false
         exitConfirm = false
         keyboard?.hide()
@@ -701,8 +778,20 @@ fun MusicScreen(
         }
     }
 
-    fun openCatalog(target: MusicCatalogTarget) {
+    fun openCatalog(
+        target: MusicCatalogTarget,
+        fromPlayer: Boolean = false,
+        asDrawer: Boolean = false,
+    ) {
         showQueue = false
+        catalogFromPlayer = fromPlayer
+        // 抽屉作为独立叠加层从播放器起栈：不沿用首页歌单详情的返回栈
+        if (asDrawer) {
+            catalogStack.clear()
+            catalogDrawerOriginSinger = target.isSinger
+        }
+        catalogAsDrawer = asDrawer
+        if (asDrawer) catalogDrawerSnapshot = target
         catalogStack += target
         catalogTarget = target
         catalog = null
@@ -715,7 +804,9 @@ fun MusicScreen(
     fun closeCatalog() {
         val closed = catalogTarget
         val wasSinger = closed?.isSinger == true
-        val wasPlaylist = closed?.isPlaylist == true
+        val fromPlayer = catalogFromPlayer
+        val wasDrawer = catalogAsDrawer
+        val originSinger = catalogDrawerOriginSinger
         val playlistId = closed?.mid.orEmpty()
         if (catalogStack.isNotEmpty()) catalogStack.removeAt(catalogStack.lastIndex)
         val previous = catalogStack.lastOrNull()
@@ -730,13 +821,16 @@ fun MusicScreen(
             return
         }
         catalogTarget = null
-        catalog = null
-        catalogError = null
-        catalogLoading = false
+        catalogFromPlayer = false
         catalogRowFocused = false
+        catalogAsDrawer = false
+        catalogLoading = false
+        catalogError = null
+        // 抽屉滑出期间保留最后一次页面内容，避免闪出加载中/加载失败
+        if (!wasDrawer) catalog = null
         uiScope.launch {
             delay(60)
-            if (wasPlaylist) {
+            if (!fromPlayer) {
                 // 歌单从首页进入：返回后把焦点交回原歌单卡片；卡片已滚出屏幕则退回搜索入口
                 val req = playlistRequesters[playlistId]
                 val restored = req != null && requestFocusWithRetry(req, attempts = 8, intervalMs = 40)
@@ -750,13 +844,23 @@ fun MusicScreen(
                     requestFocusWithRetry(searchEntryRequester, attempts = 12, intervalMs = 50)
                 }
             } else {
-                requestFocusWithRetry(
-                    if (wasSinger) artistButtonRequester else albumButtonRequester,
-                    attempts = 12,
-                    intervalMs = 50,
-                )
+                val backButton = if (wasDrawer && originSinger) {
+                    artistButtonRequester
+                } else if (wasSinger) {
+                    artistButtonRequester
+                } else {
+                    albumButtonRequester
+                }
+                requestFocusWithRetry(backButton, attempts = 12, intervalMs = 50)
             }
         }
+    }
+
+    /** 详情页选歌：直接切歌；若为播放器上方抽屉则同时收起，焦点回到最初打开的按钮 */
+    fun onCatalogPlay(list: List<MusicTrack>, index: Int) {
+        if (list.isEmpty()) return
+        playIn(list, index)
+        if (catalogAsDrawer) closeCatalog()
     }
 
     fun openPlaylist(playlist: MusicPlaylist) {
@@ -786,7 +890,9 @@ fun MusicScreen(
                     albumMid,
                     track.album.orEmpty(),
                     track.artist.orEmpty(),
-                )
+                ),
+                fromPlayer = playerVisible,
+                asDrawer = playerVisible,
             )
         }
     }
@@ -800,7 +906,11 @@ fun MusicScreen(
                 message = "暂无歌手信息"
                 return@launch
             }
-            openCatalog(MusicCatalogTarget(true, singerMid, track.artist.orEmpty(), ""))
+            openCatalog(
+                MusicCatalogTarget(true, singerMid, track.artist.orEmpty(), ""),
+                fromPlayer = playerVisible,
+                asDrawer = playerVisible,
+            )
         }
     }
 
@@ -810,12 +920,15 @@ fun MusicScreen(
     fun handleBack() {
         when {
             mvVisible -> closeMv()
+            // 播放器上方的专辑/歌手抽屉：与播放队列一致，返回键直接收起并焦点回对应按钮
+            catalogAsDrawer && catalogTarget != null -> closeCatalog()
             // 焦点未落到歌曲行、但列表已被滑到下方时，返回也先滚回顶部并聚焦顶部按钮
-            catalogTarget != null && (catalogRowFocused || catalogScrolledDown()) -> {
+            !playerVisible && catalogTarget != null &&
+                (catalogRowFocused || catalogScrolledDown()) -> {
                 catalogRowFocused = false
                 catalogBackToHeaderTick++
             }
-            catalogTarget != null -> closeCatalog()
+            !playerVisible && catalogTarget != null -> closeCatalog()
             showQueue -> {
                 // 先把焦点交给队列按钮再收起抽屉，避免抽屉项销毁时焦点先掉到收起按钮上再跳回
                 runCatching { queueButtonRequester.requestFocus() }
@@ -834,7 +947,9 @@ fun MusicScreen(
                 }
             }
             // 榜单页焦点在曲目列表：返回键不离开页面，直接回到顶部并聚焦「播放全部」
-            view == MusicView.CHART && chartRowFocused -> {
+            // MV 榜没有「播放全部」，已在顶部（第 0 行）时直接落到下方分支退出榜单
+            view == MusicView.CHART && chartRowFocused &&
+                !(chart?.isMv == true && chartAtTop) -> {
                 chartRowFocused = false
                 chartBackToHeaderTick++
             }
@@ -843,6 +958,7 @@ fun MusicScreen(
                 val leavingChart = view == MusicView.CHART
                 val topId = if (leavingChart) openedRankTopId else null
                 chartRowFocused = false
+                chartAtTop = false
                 view = MusicView.HOME
                 keyboard?.hide()
                 uiScope.launch {
@@ -867,7 +983,47 @@ fun MusicScreen(
                             homeRightState.scrollToItem(0)
                         }
                         delay(50)
-                        requestFocusWithRetry(searchEntryRequester, attempts = 12)
+                        homeAtTop = false
+                        searchEntryFocused = false
+                        // 从搜索页返回时收起软键盘会触发窗口失焦/回焦：Compose 内部焦点节点与
+                        // interactionSource 的高亮状态可能不同步（按确定键能进搜索但边框不亮，
+                        // 或焦点落到默认首卡但没有高亮）。先强制清焦点再抢焦，并在软键盘收起
+                        // 期间持续确认高亮，发现被清掉就补回；用户一旦用方向键离开顶部即停止。
+                        suspend fun focusHomeSearchEntry() {
+                            if (searchEntryFocused) return
+                            runCatching { musicFocusManager.clearFocus(force = true) }
+                            requestFocusWithRetry(searchEntryRequester, attempts = 1)
+                        }
+                        var focusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
+                        if (!leavingChart) {
+                            focusListener = ViewTreeObserver.OnWindowFocusChangeListener { hasWindowFocus ->
+                                if (hasWindowFocus) {
+                                    uiScope.launch {
+                                        delay(40)
+                                        if (homeAtTop) focusHomeSearchEntry()
+                                    }
+                                }
+                            }
+                            musicRootView.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+                        }
+                        try {
+                            var stable = 0
+                            var everFocused = false
+                            repeat(20) {
+                                // 还没成功落焦前不因 homeAtTop=false 提前退出；一旦用户之后
+                                // 用方向键离开顶部（homeAtTop 置 false）就立刻停止补抢
+                                if (everFocused && !homeAtTop) return@launch
+                                focusHomeSearchEntry()
+                                delay(80)
+                                stable = if (searchEntryFocused) stable + 1 else 0
+                                if (stable >= 4) return@launch
+                                if (searchEntryFocused) everFocused = true
+                            }
+                        } finally {
+                            focusListener?.let {
+                                musicRootView.viewTreeObserver.removeOnWindowFocusChangeListener(it)
+                            }
+                        }
                     }
                 }
             }
@@ -1056,8 +1212,8 @@ fun MusicScreen(
         resumeHold = true
         playIntent = false
         resumePositionMs = saved.positionMs.coerceAtLeast(0L)
-        positionMs = saved.positionMs.coerceAtLeast(0L)
-        durationMs = saved.durationMs.coerceAtLeast(0L)
+        positionState.value = saved.positionMs.coerceAtLeast(0L)
+        durationState.value = saved.durationMs.coerceAtLeast(0L)
         playlist = saved.playlist
         currentIndex = saved.index
     }
@@ -1090,8 +1246,8 @@ fun MusicScreen(
         resolving = true
         // 有保存的续播位置时从该处起播；正常切歌为 0
         val startAt = resumePositionMs.coerceAtLeast(0L)
-        positionMs = startAt
-        if (startAt <= 0L) durationMs = 0L
+        positionState.value = startAt
+        if (startAt <= 0L) durationState.value = 0L
         launch { lyrics = runCatching { repository.lyrics(track) }.getOrElse { emptyList() } }
         val resolved = runCatching { repository.resolve(track) }.getOrNull()
         if (currentTrack?.id != trackId || resolveTry != tryAtStart || resumeHold != holdAtStart) {
@@ -1115,12 +1271,12 @@ fun MusicScreen(
         var lastSavedAt = 0L
         while (true) {
             if (source != null) {
-                positionMs = manager.currentPositionMs
-                durationMs = manager.durationMs
+                positionState.value = manager.currentPositionMs
+                durationState.value = manager.durationMs
                 val now = System.currentTimeMillis()
                 if (now - lastSavedAt >= 1000L) {
                     lastSavedAt = now
-                    runCatching { store.saveMusicProgress(positionMs, durationMs) }
+                    runCatching { store.saveMusicProgress(positionState.value, durationState.value) }
                 }
             }
             delay(350)
@@ -1165,9 +1321,9 @@ fun MusicScreen(
     LaunchedEffect(exitConfirm) {
         if (exitConfirm) { delay(2000); exitConfirm = false }
     }
-    // 迷你条隐藏（进入播放器/无播放）时复位焦点计数，避免反复进出后计数残留
-    LaunchedEffect(playerVisible, currentIndex >= 0) {
-        if (playerVisible || currentIndex < 0) {
+    // 迷你条隐藏（进入播放器/无播放/不可显示迷你条的详情页）时复位焦点计数，避免反复进出后计数残留
+    LaunchedEffect(miniStripAllowed) {
+        if (!miniStripAllowed) {
             miniFocusCount[0] = 0
             miniBarActive = false
         }
@@ -1185,7 +1341,7 @@ fun MusicScreen(
                     return@onPreviewKeyEvent false
                 }
                 // 遥控器菜单键：随时把焦点交给底部迷你条，不用一路翻到列表最后一行
-                if (code == KeyEvent.KEYCODE_MENU && !playerVisible && currentTrack != null) {
+                if (code == KeyEvent.KEYCODE_MENU && miniStripAllowed) {
                     focusMiniBar()
                     return@onPreviewKeyEvent true
                 }
@@ -1197,51 +1353,49 @@ fun MusicScreen(
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)))
 
         // 第二段：全屏播放器的底托盘从屏幕下沿向上展开铺满（顶部圆角随展开收平）；
-        // 保留弹簧的轻微过冲，并在升起时给顶边一道主题色流光，落定后消失
+        // 动画只驱动 graphicsLayer 的平移/透明度，不在组合期读取进度，避免每帧重组整页
         if (playerMounted && currentTrack != null) {
-            val fullReveal = ((playerProgress - 0.5f) / 0.5f).coerceAtLeast(0f)
-            if (fullReveal > 0f) {
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val settle = fullReveal.coerceIn(0f, 1f)
-                    val topRadius = lerp(24.dp, 0.dp, settle)
-                    Box(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .height(maxHeight * fullReveal)
-                            .clip(RoundedCornerShape(topStart = topRadius, topEnd = topRadius))
-                            .background(Color(0xFF07070B)),
-                    ) {
-                        val glow = 0.55f * (1f - settle)
-                        if (glow > 0.01f) {
-                            Box(
-                                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp)
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                Color.Transparent,
-                                                Accent.copy(alpha = glow),
-                                                AccentEnd.copy(alpha = glow * 0.7f),
-                                                Color.Transparent,
-                                            ),
-                                        ),
-                                    ),
-                            )
-                        }
+            val trayShape = remember { RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) }
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        val reveal = ((playerTransition.value - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                        translationY = size.height * (1f - reveal)
+                        shape = trayShape
+                        clip = true
+                        alpha = if (reveal > 0f) 1f else 0f
                     }
-                }
+                    .background(Color(0xFF07070B)),
+            ) {
+                // 升起时给顶边一道主题色流光，落定后淡出
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp)
+                        .graphicsLayer {
+                            val settle = ((playerTransition.value - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                            alpha = (0.55f * (1f - settle)).coerceIn(0f, 1f)
+                        }
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    Accent,
+                                    AccentEnd.copy(alpha = 0.7f),
+                                    Color.Transparent,
+                                ),
+                            ),
+                        ),
+                )
             }
         }
 
         // 横向边距由各页面自己处理：首页新歌速递 LazyRow 需要铺满整屏，多出的 gutter 用来容纳焦点放大
         Column(Modifier.fillMaxSize().padding(top = 16.dp)) {
-            // 搜索页顶部留白；榜单页不留额外顶部间距（否则列表居中时上边距会明显大于下边距）
-            if (view == MusicView.SEARCH) Spacer(Modifier.height(12.dp))
-
             Box(
                 Modifier.fillMaxWidth().weight(1f)
                     // 没有迷你条时底部补上与顶部对称的留白，列表焦点居中时上下边距才一致
-                    .padding(bottom = if (miniBarVisible) 0.dp else 16.dp)
-                    // 迷你条收走阶段页面内容淡出，随后全屏托盘从底部升起
-                    .graphicsLayer { alpha = (1f - playerProgress * 2f).coerceIn(0f, 1f) },
+                    .padding(bottom = if (miniStripAllowed) 0.dp else 16.dp)
+                    // 迷你条收走阶段页面内容淡出，随后全屏托盘从底部升起（lambda 内读取，不重组）
+                    .graphicsLayer { alpha = (1f - playerTransition.value * 2f).coerceIn(0f, 1f) },
             ) {
                 when (view) {
                     MusicView.HOME -> MusicHomeView(
@@ -1272,6 +1426,7 @@ fun MusicScreen(
                             chartTopId = rank.topId
                             chartTitle = rank.title
                             chartRowFocused = false
+                            chartAtTop = false
                             chartBackToHeaderTick = 0
                             view = MusicView.CHART
                         },
@@ -1293,6 +1448,7 @@ fun MusicScreen(
                                 onFocused = {
                                     homeFocusRequested = true
                                     homeAtTop = true
+                                    searchEntryFocused = true
                                     anchoredHomeIndex = -1
                                     anchoredMvIndex = -1
                                     anchoredRightIndex = -1
@@ -1310,6 +1466,7 @@ fun MusicScreen(
                                         }
                                     }
                                 },
+                                onLostFocus = { searchEntryFocused = false },
                                 onUpKey = {
                                     topScroll.scrollToTop()
                                     homeRightTop.scrollToTop()
@@ -1374,6 +1531,7 @@ fun MusicScreen(
                         loading = searchLoading,
                         songs = searchResults,
                         hasMiniPlayer = currentIndex >= 0,
+                        isActive = view == MusicView.SEARCH,
                         inputRequester = searchInputRequester,
                         listState = searchListState,
                         rowRequester = { index -> searchRequester(index) },
@@ -1392,8 +1550,8 @@ fun MusicScreen(
                         listState = chartListState,
                         rowRequester = { index -> chartRequester(index) },
                         backToHeaderTick = chartBackToHeaderTick,
-                        onPlayAllFocused = { chartRowFocused = false },
-                        onRowFocused = { chartRowFocused = true },
+                        onPlayAllFocused = { chartRowFocused = false; chartAtTop = true },
+                        onRowFocused = { index -> chartRowFocused = true; chartAtTop = index == 0 },
                         onRetry = { chartReloadTick++ },
                         onPlayAll = { chart?.songs?.let { playIn(it, 0) } },
                         onPlay = { list, index -> playIn(list, index) },
@@ -1410,12 +1568,48 @@ fun MusicScreen(
 
         }
 
-        // 底部渐变遮罩：迷你胶囊浮在页面内容之上，而不是占位的固定页脚
-        if (currentTrack != null && playerProgress < 1f) {
-            val miniHide = (playerProgress / 0.5f).coerceIn(0f, 1f)
+        // 歌单详情：从首页歌单卡进入的全屏子页面，置于迷你条之下，让迷你条浮在其上继续显示
+        if (catalogTarget != null && !catalogAsDrawer) {
+            val target = catalogTarget
+            MusicCatalogView(
+                page = catalog,
+                loading = catalogLoading,
+                error = catalogError,
+                listState = catalogListState,
+                actionRequester = catalogActionRequester,
+                rowRequester = { index -> catalogRowRequesters.getOrPut(index) { FocusRequester() } },
+                backToHeaderTick = catalogBackToHeaderTick,
+                onBackToHeader = { catalogRowFocused = false },
+                onRowFocused = { catalogRowFocused = true },
+                onPlayAll = { catalog?.songs?.let { onCatalogPlay(it, 0) } },
+                onPlay = { list, index -> onCatalogPlay(list, index) },
+                onOpenSinger = {
+                    val mid = catalog?.singerMid.orEmpty()
+                    val name = target?.subtitle.orEmpty()
+                    if (mid.isNotBlank()) {
+                        openCatalog(
+                            MusicCatalogTarget(true, mid, name, ""),
+                            fromPlayer = catalogFromPlayer,
+                            asDrawer = catalogAsDrawer,
+                        )
+                    }
+                },
+                playingId = currentTrack?.id,
+                bottomInset = 0.dp,
+                bottomSpacer = if (miniStripAllowed) 90.dp else 14.dp,
+                onBottomReached = if (miniStripAllowed) ({ focusMiniBar() }) else null,
+                focusEnabled = !playerVisible && !mvVisible && !catalogAsDrawer,
+            )
+        }
+
+        // 底部渐变遮罩：迷你胶囊浮在页面内容之上，而不是占位的固定页脚（进度在 lambda 内读取，不重组）
+        if (miniStripAllowed) {
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(120.dp)
-                    .graphicsLayer { alpha = (1f - miniHide) * 0.9f }
+                    .graphicsLayer {
+                        val miniHide = (playerTransition.value / 0.5f).coerceIn(0f, 1f)
+                        alpha = (1f - miniHide) * 0.9f
+                    }
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.52f)))),
             )
         }
@@ -1424,16 +1618,16 @@ fun MusicScreen(
         // 焦点模型：默认「整体胶囊」获焦（整个胶囊描边 + 放大），整体态左右键进入按钮；
         // 按钮间左右切换，走到最左/最右再按左右回到整体态；整体态确定键进入全屏；
         // 任何迷你条焦点按上键回到当前列表视野内最下面的节点，按下键无响应。
-            if (currentTrack != null && playerProgress < 1f) {
+            if (miniStripAllowed) {
                 val current = currentTrack
             // 第一段：迷你条整体向下滑出屏幕并淡出；收起时带一点回弹从下方滑入
-            // 不钳制下限，让弹簧过冲时胶囊轻轻上顶一下再落定
-            val miniHide = playerProgress / 0.5f
+            // 位移/透明度/缩放全部在 graphicsLayer lambda 内读取进度，动画只更新绘制层
             val miniBlurPx = with(LocalDensity.current) { 3.dp.toPx() }
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 14.dp)
-                    .offset(y = 90.dp * miniHide)
                     .graphicsLayer {
+                        val miniHide = playerTransition.value / 0.5f
+                        translationY = 90.dp.toPx() * miniHide
                         // 滑出前半程保持较高不透明度，让「向下收走」的动作清楚可见
                         alpha = (1f - miniHide * miniHide).coerceIn(0f, 1f)
                         val s = 1f - 0.06f * miniHide
@@ -1467,40 +1661,23 @@ fun MusicScreen(
                     modifier = Modifier.height(60.dp).fillMaxWidth(),
                 ) { active ->
                     Box(Modifier.fillMaxSize().background(SurfaceLight)) {
-                        // 用当前歌曲封面做胶囊背景：模糊压暗后透出专辑色调，同时保证文字可读
-                        if (current.coverUrl.isNotBlank()) {
-                            val context = LocalContext.current
-                            val bgRequest = remember(context, current.coverUrl) {
-                                ImageRequest.Builder(context)
-                                    .data(current.coverUrl)
-                                    .crossfade(false)
-                                    .build()
-                            }
-                            AsyncImage(
-                                model = bgRequest,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    alpha = if (active) 0.85f else 0.78f
-                                    scaleX = 1.08f
-                                    scaleY = 1.08f
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                        renderEffect = BlurEffect(miniBlurPx, miniBlurPx, TileMode.Clamp)
-                                    }
-                                },
-                            )
-                            Box(
-                                Modifier.fillMaxSize().background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color.Black.copy(alpha = 0.58f),
-                                            Color.Black.copy(alpha = 0.46f),
-                                            Color.Black.copy(alpha = 0.50f),
-                                        )
+                        // 用当前歌曲封面做胶囊背景：切歌时双缓冲交叉淡化，模糊压暗后透出专辑色调
+                        MiniPlayerBackdrop(
+                            coverUrl = current.coverUrl,
+                            active = active,
+                            blurPx = miniBlurPx,
+                        )
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.58f),
+                                        Color.Black.copy(alpha = 0.46f),
+                                        Color.Black.copy(alpha = 0.50f),
                                     )
-                                ),
-                            )
-                        }
+                                )
+                            ),
+                        )
                         if (active) {
                             Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.05f)))
                         }
@@ -1511,12 +1688,18 @@ fun MusicScreen(
                         // 左侧内容区：封面 + 歌曲信息 + 歌词，整块高 40dp；
                         // 进度条贴该区域底边（与封面下边对齐），铺满到右侧按钮前
                         Box(Modifier.weight(1f).height(40.dp)) {
-                            MusicCover(
-                                url = current.coverUrl,
-                                modifier = Modifier.size(40.dp).align(Alignment.CenterStart),
-                                shape = RoundedCornerShape(6.dp),
-                                iconSize = 17.dp,
-                            )
+                            Crossfade(
+                                targetState = current.coverUrl,
+                                animationSpec = tween(420, easing = FastOutSlowInEasing),
+                                label = "mini_cover",
+                            ) { url ->
+                                MusicCover(
+                                    url = url,
+                                    modifier = Modifier.size(40.dp).align(Alignment.CenterStart),
+                                    shape = RoundedCornerShape(6.dp),
+                                    iconSize = 17.dp,
+                                )
+                            }
                             Row(
                                 Modifier.align(Alignment.CenterStart).fillMaxWidth().height(40.dp).padding(start = 50.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1567,19 +1750,12 @@ fun MusicScreen(
                                     )
                                     Spacer(Modifier.height(2.5.dp))
                                 }
-                                Text(
-                                    currentLyricText.ifBlank { "${current.title} - ${current.artist}" },
-                                    color = OnSurface.copy(alpha = 0.94f),
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Center,
-                                    style = TextStyle(
-                                        shadow = Shadow(
-                                            color = Color.Black.copy(alpha = 0.65f),
-                                            blurRadius = with(LocalDensity.current) { 3.dp.toPx() },
-                                        ),
-                                    ),
-                                    overflow = TextOverflow.Ellipsis,
+                                // 歌词文本单独下沉为小组件：进度每 350ms 更新时只重算这一行，
+                                // 不牵动整个迷你条乃至音乐页重组
+                                MiniLyricText(
+                                    lyrics = lyrics,
+                                    positionState = positionState,
+                                    fallback = "${current.title} - ${current.artist}",
                                     // 左侧信息区到胶囊右缘、右侧按钮区到胶囊右缘的留白宽度不同，
                                     // 右侧多补 30dp（加原本 12dp 横向内距）使歌词区域相对整个胶囊对称居中，
                                     // 与屏幕分辨率/宽度无关
@@ -1592,12 +1768,7 @@ fun MusicScreen(
                                     .clip(RoundedCornerShape(2.dp))
                                     .background(Color.White.copy(alpha = 0.14f)),
                             ) {
-                                if (progressRatio > 0f) {
-                                    Box(
-                                        Modifier.fillMaxHeight().fillMaxWidth(progressRatio.coerceIn(0f, 1f))
-                                            .background(Accent),
-                                    )
-                                }
+                                MiniProgressFill(positionState, durationState)
                             }
                         }
                         Spacer(Modifier.width(10.dp))
@@ -1671,25 +1842,29 @@ fun MusicScreen(
             }
         }
 
-        // 第二段：全屏播放器内容跟随底托盘从屏幕下沿向上滑入（允许弹簧轻微过冲），不压缩内容
+        // 第二段：全屏播放器内容跟随底托盘从屏幕下沿向上滑入，不压缩内容。
+        // 滑入动画只更新 graphicsLayer 的平移（不再每帧整层改 alpha，避免整屏离屏重合成），
+        // 也不在组合期读取动画进度，切换期间零重组
         if (playerMounted && currentTrack != null) {
-            val fullReveal = ((playerProgress - 0.5f) / 0.5f).coerceAtLeast(0f)
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val topRadius = lerp(24.dp, 0.dp, fullReveal.coerceIn(0f, 1f))
-                Box(
-                    Modifier.fillMaxSize()
-                        .offset(y = maxHeight * (1f - fullReveal))
-                        .clip(RoundedCornerShape(topStart = topRadius, topEnd = topRadius))
-                        .graphicsLayer { alpha = (fullReveal * 4f).coerceIn(0f, 1f) },
-                ) {
-                    val track = currentTrack
+            val playerShape = remember { RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) }
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer {
+                        val reveal = ((playerTransition.value - 0.5f) / 0.5f).coerceIn(0f, 1f)
+                        translationY = size.height * (1f - reveal)
+                        shape = playerShape
+                        clip = true
+                        alpha = if (reveal > 0f) 1f else 0f
+                    },
+            ) {
+                val track = currentTrack
                 if (track != null) {
                     MusicPlayerView(
                         manager = manager, track = track,
                         queue = playlist, currentIndex = currentIndex,
                         isPlaying = isPlaying,
-                        source = source, lyrics = lyrics, currentLine = currentLine,
-                        positionMs = positionMs, durationMs = durationMs,
+                        source = source, lyrics = lyrics,
+                        positionState = positionState, durationState = durationState,
                         resolving = resolving, error = error,
                         showQueue = showQueue,
                         onToggleQueue = { showQueue = !showQueue },
@@ -1720,35 +1895,58 @@ fun MusicScreen(
                         playButtonRequester = playButtonRequester,
                         albumButtonRequester = albumButtonRequester,
                         artistButtonRequester = artistButtonRequester,
-                        focusEnabled = playerVisible && !mvVisible && catalogTarget == null,
+                        activeState = playerActiveState,
                     )
-                }
                 }
             }
         }
 
-        // 专辑 / 歌手详情页：叠在全屏播放器之上，返回后原样回到播放器
-        if (catalogTarget != null) {
-            val target = catalogTarget
-            MusicCatalogView(
-                page = catalog,
-                loading = catalogLoading,
-                error = catalogError,
-                listState = catalogListState,
-                actionRequester = catalogActionRequester,
-                rowRequester = { index -> catalogRowRequesters.getOrPut(index) { FocusRequester() } },
-                backToHeaderTick = catalogBackToHeaderTick,
-                onBackToHeader = { catalogRowFocused = false },
-                onRowFocused = { catalogRowFocused = true },
-                onPlayAll = { catalog?.songs?.let { playIn(it, 0) } },
-                onPlay = { list, index -> playIn(list, index) },
-                onOpenSinger = {
-                    val mid = catalog?.singerMid.orEmpty()
-                    val name = target?.subtitle.orEmpty()
-                    if (mid.isNotBlank()) openCatalog(MusicCatalogTarget(true, mid, name, ""))
-                },
-                playingId = currentTrack?.id,
-            )
+        // 专辑 / 歌手详情：从左侧滑出的 60% 宽抽屉，叠在全屏播放器上方；
+        // 选歌或按返回后收起，焦点回到最初打开的专辑 / 歌手按钮
+        if (catalogDrawerMounted && catalogDrawerSnapshot != null) {
+            val target = catalogDrawerSnapshot
+            Box(
+                Modifier.align(Alignment.CenterStart).fillMaxWidth(0.6f).fillMaxHeight()
+                    .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = 0.08f),
+                        RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+                    )
+                    .graphicsLayer {
+                        alpha = catalogDrawerAnim.value
+                        translationX = -size.width * (1f - catalogDrawerAnim.value)
+                    },
+            ) {
+                MusicCatalogView(
+                    page = catalog,
+                    loading = catalogLoading,
+                    error = catalogError,
+                    listState = catalogListState,
+                    actionRequester = catalogActionRequester,
+                    rowRequester = { index -> catalogRowRequesters.getOrPut(index) { FocusRequester() } },
+                    backToHeaderTick = catalogBackToHeaderTick,
+                    onBackToHeader = { catalogRowFocused = false },
+                    onRowFocused = { catalogRowFocused = true },
+                    onPlayAll = { catalog?.songs?.let { onCatalogPlay(it, 0) } },
+                    onPlay = { list, index -> onCatalogPlay(list, index) },
+                    onOpenSinger = {
+                        val mid = catalog?.singerMid.orEmpty()
+                        val name = target?.subtitle.orEmpty()
+                        if (mid.isNotBlank()) {
+                            openCatalog(
+                                MusicCatalogTarget(true, mid, name, ""),
+                                fromPlayer = catalogFromPlayer,
+                                asDrawer = catalogAsDrawer,
+                            )
+                        }
+                    },
+                    playingId = currentTrack?.id,
+                    focusEnabled = catalogTarget != null && catalogAsDrawer && !mvVisible,
+                    solidBackground = true,
+                    horizontalLocked = true,
+                )
+            }
         }
 
         // MV 全屏播放：置于最上层，返回后恢复音乐播放状态
@@ -1798,10 +1996,69 @@ private fun MusicHomeView(
     val groups = remember(ranks) { ranks.groupBy { it.groupName } }
     // 推荐歌单横向滚动条：全部歌单横向排列，焦点移动时平滑滚动并让聚焦卡片横向居中
     val playlistScope = rememberCoroutineScope()
+    // 同一时刻只保留一个焦点跳转任务：连按方向键时先取消旧动画/重试，避免旧任务晚到把焦点拽回
+    val focusJumpJob = remember { mutableStateOf<Job?>(null) }
+    fun launchFocusJump(block: suspend CoroutineScope.() -> Unit) {
+        focusJumpJob.value?.cancel()
+        focusJumpJob.value = playlistScope.launch(block = block)
+    }
+
+    /** 目标区段在外层 LazyColumn 中的 item 下标；-1 表示该区段当前为空 */
+    fun outerSectionIndex(section: Int): Int {
+        var idx = 0
+        if (playlists.isNotEmpty()) {
+            if (section == 0) return idx
+            idx++
+        }
+        if (newSongs.isNotEmpty()) {
+            if (section == 1) return idx
+            idx++
+        }
+        if (mvs.isNotEmpty() && section == 2) return idx
+        return -1
+    }
+
+    /**
+     * 确保目标区段已在外层视口内并被组合：小高度 TV 设备（如 540dp 视口）下，
+     * 相邻区段可能完全在外层屏外，此时目标 FocusRequester 尚未 attach，
+     * 而方向键已被当前卡片 onDownKey/onUpKey 消费，不会冒泡触发外层滚动，
+     * 必须先由这里主动把外层滚过去，跨区焦点跳转才不会死锁。
+     */
+    suspend fun ensureOuterSectionVisible(section: Int): Boolean {
+        val itemIndex = outerSectionIndex(section)
+        if (itemIndex < 0) return false
+        if (homeOuterState.layoutInfo.visibleItemsInfo.any { it.index == itemIndex }) return true
+        runCatching { homeOuterState.animateScrollToItem(itemIndex) }
+        repeat(8) {
+            if (homeOuterState.layoutInfo.visibleItemsInfo.any { it.index == itemIndex }) return true
+            delay(24)
+        }
+        // 动画未完成组合时再强制落位一次，保证屏外区段一定被组合出来
+        runCatching { homeOuterState.scrollToItem(itemIndex) }
+        repeat(6) {
+            if (homeOuterState.layoutInfo.visibleItemsInfo.any { it.index == itemIndex }) return true
+            delay(24)
+        }
+        return false
+    }
+
+    /** 跨区段跳转统一入口：先滚外层露出目标区段，再滚内层并抢焦 */
+    suspend fun jumpToHomeSection(
+        section: Int,
+        innerState: LazyListState?,
+        target: FocusRequester,
+        attempts: Int = 20,
+        intervalMs: Long = 24,
+    ): Boolean {
+        if (!ensureOuterSectionVisible(section)) return false
+        innerState?.let { runCatching { it.scrollToItem(0) } }
+        delay(16)
+        return requestFocusWithRetry(target, attempts = attempts, intervalMs = intervalMs)
+    }
     fun focusPlaylistAt(index: Int) {
         if (index !in playlists.indices) return
         val target = playlistRequester(playlists[index])
-        playlistScope.launch {
+        launchFocusJump {
             var info = playlistRowState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
             if (info == null) {
                 // 目标卡片尚未组合（在屏幕外）：先滚到该项再摆到视口中央
@@ -1837,10 +2094,8 @@ private fun MusicHomeView(
         val songs = newSongs.take(21)
         if (songs.isEmpty()) return
         val idx = col.coerceIn(0, minOf(2, songs.lastIndex))
-        playlistScope.launch {
-            runCatching { homeListState.scrollToItem(0) }
-            delay(16)
-            requestFocusWithRetry(newRequester(idx), attempts = 20, intervalMs = 24)
+        launchFocusJump {
+            jumpToHomeSection(1, homeListState, newRequester(idx))
         }
     }
 
@@ -1848,20 +2103,22 @@ private fun MusicHomeView(
     fun focusPlaylistFromNew() {
         if (playlists.isEmpty()) return
         val idx = lastPlaylistIndex.coerceIn(0, playlists.lastIndex)
-        playlistScope.launch {
-            requestFocusWithRetry(playlistRequester(playlists[idx]), attempts = 20, intervalMs = 24)
+        launchFocusJump {
+            jumpToHomeSection(0, null, playlistRequester(playlists[idx]))
         }
     }
 
-    /** 新歌末行按↓：正常滚动进「精选MV」，焦点落到 MV 首行对应列卡片 */
+    /** 新歌末行按↓：正常滚动进「精选MV」，焦点落到 MV 首行对应列卡片；无 MV 或抢焦失败时兜底进入迷你条 */
     fun focusMvsFromNew(col: Int) {
         val list = mvs.take(30)
-        if (list.isEmpty()) return
+        if (list.isEmpty()) {
+            if (currentIndex >= 0) onBottomReached()
+            return
+        }
         val idx = col.coerceIn(0, minOf(4, list.lastIndex))
-        playlistScope.launch {
-            runCatching { homeMvState.scrollToItem(0) }
-            delay(16)
-            requestFocusWithRetry(mvRequester(idx), attempts = 20, intervalMs = 24)
+        launchFocusJump {
+            val ok = jumpToHomeSection(2, homeMvState, mvRequester(idx))
+            if (!ok && currentIndex >= 0) onBottomReached()
         }
     }
 
@@ -1869,8 +2126,8 @@ private fun MusicHomeView(
     fun focusPlaylistFromMv() {
         if (playlists.isEmpty()) return
         val idx = lastPlaylistIndex.coerceIn(0, playlists.lastIndex)
-        playlistScope.launch {
-            requestFocusWithRetry(playlistRequester(playlists[idx]), attempts = 20, intervalMs = 24)
+        launchFocusJump {
+            jumpToHomeSection(0, null, playlistRequester(playlists[idx]))
         }
     }
 
@@ -1882,10 +2139,8 @@ private fun MusicHomeView(
             return
         }
         val idx = col.coerceIn(0, minOf(2, songs.lastIndex))
-        playlistScope.launch {
-            runCatching { homeListState.scrollToItem(0) }
-            delay(16)
-            requestFocusWithRetry(newRequester(idx), attempts = 20, intervalMs = 24)
+        launchFocusJump {
+            jumpToHomeSection(1, homeListState, newRequester(idx))
         }
     }
 
@@ -1921,12 +2176,12 @@ private fun MusicHomeView(
             else -> Box(Modifier.fillMaxWidth().weight(1f)) {
                 ManualBringIntoView {
                     Row(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-                        // 左列：外层整块高度 = 内容区高度 - 迷你播放器；内部两段可整体滚动切换
-                        // （推荐歌单 / 新歌速递），新歌速递块高度占满整块、内容在块内滚动
+                        // 左列：滚动内容铺满整块高度、延伸到悬浮迷你条下方；
+                        // 迷你条空间由列表最底部的留白项统一提供，滚到底时留白上来托住末行
                         BoxWithConstraints(
                             Modifier.weight(1f).fillMaxHeight().padding(end = 10.dp),
                         ) {
-                            val miniInset = if (currentIndex >= 0) 86.dp else 4.dp
+                            val miniInset = 4.dp
                             val viewportHeight = (maxHeight - miniInset).coerceAtLeast(0.dp)
                             // 两块高度都设上限（不超过左侧可视区减去标题），内容在各自块内滚动：
                             // 新歌速递限制为 4 行（62dp/行 + 6dp 间距）
@@ -1938,7 +2193,9 @@ private fun MusicHomeView(
                             val mvListHeight = minOf(maxListHeight, mvRowHeight * 2 + 6.dp + 2.dp)
                             LazyColumn(
                                 state = homeOuterState,
-                                modifier = Modifier.fillMaxSize().padding(bottom = miniInset),
+                                modifier = Modifier.fillMaxSize().padding(bottom = miniInset)
+                                    // 内层块已到底且无显式跨区出口时，由外层兜底滚动露出下一区段
+                                    .verticalFocusFallback(homeOuterState, step = 120.dp),
                             ) {
                                 if (playlists.isNotEmpty()) {
                                     item(key = "rec_section") {
@@ -1991,7 +2248,7 @@ private fun MusicHomeView(
                                                                     // 最后一张再往右：焦点进入右列排行榜顶部
                                                                     val firstRank = ranks.firstOrNull()
                                                                     if (firstRank != null) {
-                                                                        playlistScope.launch {
+                                                                        launchFocusJump {
                                                                             runCatching { homeRightState.scrollToItem(0) }
                                                                             delay(30)
                                                                             requestFocusWithRetry(
@@ -2118,6 +2375,11 @@ private fun MusicHomeView(
                                         }
                                     }
                                 }
+                                // 左列整体底部留白：迷你条显示时留出它的高度，
+                                // 向下滚动时内容照旧经过迷你条下方，滚到底时这段留白上来托住末行
+                                item(key = "home_bottom_space") {
+                                    Spacer(Modifier.height(if (currentIndex >= 0) 90.dp else 4.dp))
+                                }
                             }
                         }
                         // 右列：排行榜（标题在外；整块圆角毛玻璃面板内是分组标题 + 榜单卡片）
@@ -2125,6 +2387,13 @@ private fun MusicHomeView(
                         val backdropImage = remember { buildBackdropImage() }
                         var panelOffset by remember { mutableStateOf(Offset.Zero) }
                         val glassBlurPx = with(LocalDensity.current) { 26.dp.toPx() }
+                        // BlurEffect 只随模糊半径创建一次，避免面板位置变化时反复重建渲染效果
+                        val glassBlur = remember(glassBlurPx) {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                BlurEffect(glassBlurPx, glassBlurPx, TileMode.Clamp)
+                            } else null
+                        }
+                        val rootSize = IntSize(rootView.width, rootView.height)
                         Column(Modifier.width(226.dp).fillMaxHeight()) {
                             MusicSectionTitle("排行榜")
                             Spacer(Modifier.height(4.dp))
@@ -2132,22 +2401,28 @@ private fun MusicHomeView(
                                 Modifier.fillMaxWidth().weight(1f)
                                     // 面板底部止于迷你播放器上方：高度减去迷你条，不延伸到它下面
                                     .padding(bottom = if (currentIndex >= 0) 86.dp else 4.dp)
-                                    .onGloballyPositioned { panelOffset = it.positionInRoot() }
+                                    .onGloballyPositioned { pos ->
+                                        val p = pos.positionInRoot()
+                                        // 取整像素，过滤亚像素抖动引起的无谓重组
+                                        val rounded = Offset(
+                                            p.x.roundToInt().toFloat(),
+                                            p.y.roundToInt().toFloat(),
+                                        )
+                                        if (panelOffset != rounded) panelOffset = rounded
+                                    }
                                     .clip(RoundedCornerShape(14.dp)),
                             ) {
                                 // 毛玻璃底：同一张影院氛围底图按屏幕坐标截取当前区域，高斯模糊后叠玻璃色
                                 Canvas(
                                     Modifier.fillMaxSize().graphicsLayer {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            renderEffect = BlurEffect(glassBlurPx, glassBlurPx, TileMode.Clamp)
-                                        }
+                                        if (glassBlur != null) renderEffect = glassBlur
                                     }
                                 ) {
                                     translate(-panelOffset.x, -panelOffset.y) {
                                         drawImage(
                                             image = backdropImage,
                                             dstOffset = IntOffset.Zero,
-                                            dstSize = IntSize(rootView.width, rootView.height),
+                                            dstSize = rootSize,
                                             filterQuality = FilterQuality.High,
                                         )
                                     }
@@ -2185,6 +2460,8 @@ private fun MusicHomeView(
                                         state = homeRightState,
                                         modifier = Modifier.fillMaxSize()
                                             .verticalFocusFallback(homeRightState),
+                                        // 底部多留一截，末张榜单卡片聚焦放大+外发光时不贴面板底边被裁
+                                        contentPadding = PaddingValues(bottom = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                     var rIdx = 0
@@ -2292,6 +2569,7 @@ private fun MusicSearchEntry(
     isFocusTarget: Boolean,
     requester: FocusRequester,
     onFocused: () -> Unit,
+    onLostFocus: () -> Unit = {},
     onUpKey: () -> Unit,
     onDownKey: () -> Unit,
     onClick: () -> Unit,
@@ -2311,6 +2589,7 @@ private fun MusicSearchEntry(
         leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
         requester = requester,
         onFocused = onFocused,
+        onLostFocus = onLostFocus,
         onUpKey = onUpKey,
         onDownKey = onDownKey,
         onClick = onClick,
@@ -2372,6 +2651,7 @@ private fun MusicSearchView(
     loading: Boolean,
     songs: List<MusicTrack>,
     hasMiniPlayer: Boolean,
+    isActive: Boolean,
     inputRequester: FocusRequester,
     listState: LazyListState,
     rowRequester: (Int) -> FocusRequester,
@@ -2380,23 +2660,34 @@ private fun MusicSearchView(
     playingId: String?,
 ) {
     var inputFocused by remember { mutableStateOf(false) }
+    val inputFocusedLatest = rememberUpdatedState(inputFocused)
     val keyboard = LocalSoftwareKeyboardController.current
+    val follower = rememberFocusCentering()
+    val density = LocalDensity.current
     // TV 上软键盘是独立窗口：弹出/收起时应用窗口会失焦，Compose 会因此清掉焦点。
     // 记录失焦前焦点是否在输入框，窗口焦点恢复（键盘收起）后把它补回来，
     // 否则会出现「整页没有任何焦点、按方向键没反应」。
     val view = LocalView.current
-    DisposableEffect(view) {
+    DisposableEffect(view, isActive) {
         var restoreInput = false
+        var disposed = false
         val listener = ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
+            if (disposed || !isActive) return@OnWindowFocusChangeListener
             if (!hasFocus) {
-                restoreInput = inputFocused
+                restoreInput = inputFocusedLatest.value
             } else if (restoreInput) {
                 restoreInput = false
-                view.post { runCatching { inputRequester.requestFocus() } }
+                view.post {
+                    // 离开搜索页时软键盘收起触发的回焦不再把焦点抢回已销毁的输入框
+                    if (!disposed && isActive) runCatching { inputRequester.requestFocus() }
+                }
             }
         }
-        view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
-        onDispose { view.viewTreeObserver.removeOnWindowFocusChangeListener(listener) }
+        if (isActive) view.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        onDispose {
+            disposed = true
+            view.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+        }
     }
     // 与首页频道 tab 同款的常驻淡渐变描边（未聚焦时显示，聚焦切 Accent 实色框）
     val idleBorder = remember {
@@ -2498,7 +2789,6 @@ private fun MusicSearchView(
                     state = listState,
                     modifier = Modifier.fillMaxSize()
                         .verticalFocusFallback(listState),
-                    contentPadding = PaddingValues(bottom = if (hasMiniPlayer) 90.dp else 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     itemsIndexed(songs, key = { _, item -> "search_${item.id}" }) { index, item ->
@@ -2508,9 +2798,20 @@ private fun MusicSearchView(
                             upBoundary = false,
                             playing = playingId == item.id,
                             detailRow = true,
+                            // 焦点居中按迷你条是否显示动态预留底部空间，不让高亮行落到迷你条后面
+                            onFocused = {
+                                follower.centerList(
+                                    listState, index,
+                                    bottomInsetPx = if (hasMiniPlayer) with(density) { 76.dp.toPx() } else 0f,
+                                )
+                            },
                             onDownKey = if (hasMiniPlayer && index == songs.lastIndex) onBottomReached else null,
                             onPlay = { onPlay(index) },
                         )
+                    }
+                    // 尾部留白作为普通项：与排行榜列表页一致，保证末行可滚到迷你条上方
+                    item(key = "search_bottom_space") {
+                        Spacer(Modifier.height(if (hasMiniPlayer) 90.dp else 12.dp))
                     }
                 }
             }
@@ -2532,7 +2833,7 @@ private fun MusicChartView(
     rowRequester: (Int) -> FocusRequester,
     backToHeaderTick: Int,
     onPlayAllFocused: () -> Unit,
-    onRowFocused: () -> Unit,
+    onRowFocused: (Int) -> Unit,
     onRetry: () -> Unit,
     onPlayAll: () -> Unit,
     onPlay: (List<MusicTrack>, Int) -> Unit,
@@ -2690,7 +2991,7 @@ private fun MusicChartView(
                                 isMv = chart.isMv,
                                 focusScale = 1.02f,
                                 onFocused = {
-                                    onRowFocused()
+                                    onRowFocused(index)
                                     // 页头是 index 0，歌曲行在 LazyColumn 里的位置要 +1
                                     follower.centerList(listState, index + 1)
                                 },
@@ -2827,6 +3128,129 @@ private fun MusicGroupTitle(title: String) {
     }
 }
 
+/** 迷你条歌词：进度每 350ms 更新时只在歌词行真正变化时才重组这一行 Text */
+@Composable
+private fun MiniLyricText(
+    lyrics: List<LyricLine>,
+    positionState: State<Long>,
+    fallback: String,
+    modifier: Modifier = Modifier,
+) {
+    val line by remember(lyrics) {
+        derivedStateOf {
+            val pos = positionState.value
+            var idx = -1
+            for (i in lyrics.indices) {
+                if (lyrics[i].timeMs <= pos) idx = i else break
+            }
+            if (idx in lyrics.indices) lyrics[idx].text else ""
+        }
+    }
+    Text(
+        line.ifBlank { fallback },
+        color = OnSurface.copy(alpha = 0.94f),
+        fontSize = 12.5.sp,
+        maxLines = 1,
+        textAlign = TextAlign.Center,
+        style = TextStyle(
+            shadow = Shadow(
+                color = Color.Black.copy(alpha = 0.65f),
+                blurRadius = with(LocalDensity.current) { 3.dp.toPx() },
+            ),
+        ),
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier,
+    )
+}
+
+/** 迷你条进度填充：比例在 graphicsLayer 内读取，进度更新只更新绘制层不触发重组 */
+@Composable
+private fun MiniProgressFill(
+    positionState: State<Long>,
+    durationState: State<Long>,
+) {
+    Box(
+        Modifier.fillMaxHeight().fillMaxWidth()
+            .graphicsLayer {
+                val d = durationState.value
+                val ratio = if (d > 0) (positionState.value.toFloat() / d).coerceIn(0f, 1f) else 0f
+                scaleX = ratio
+                transformOrigin = TransformOrigin(0f, 0.5f)
+            }
+            .background(Accent),
+    )
+}
+
+/** 迷你播放器模糊背景的单层封面，透明度与缩放由外层交叉淡化动画驱动 */
+@Composable
+private fun MiniBackdropLayer(
+    url: String,
+    alpha: Float,
+    scale: Float,
+    blurPx: Float,
+) {
+    val context = LocalContext.current
+    val request = remember(context, url) {
+        ImageRequest.Builder(context).data(url).crossfade(false).build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize().graphicsLayer {
+            this.alpha = alpha
+            scaleX = scale
+            scaleY = scale
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
+            }
+        },
+    )
+}
+
+/**
+ * 迷你播放器氛围底：切歌时保留上一张封面缓缓淡出并轻微推近，下一张同步淡入落定，
+ * 避免直接替换 URL 造成的「咔一下」硬切。
+ */
+@Composable
+private fun MiniPlayerBackdrop(
+    coverUrl: String,
+    active: Boolean,
+    blurPx: Float,
+) {
+    var previousUrl by remember { mutableStateOf<String?>(null) }
+    var shownUrl by remember { mutableStateOf(coverUrl) }
+    val fade = remember { Animatable(1f) }
+
+    LaunchedEffect(coverUrl) {
+        if (coverUrl == shownUrl) {
+            // 上一次过渡被中断且目标恰好仍是当前封面时，把残留旧图层收干净
+            if (previousUrl != null) {
+                fade.animateTo(1f, animationSpec = tween(320, easing = FastOutSlowInEasing))
+                previousUrl = null
+            }
+            return@LaunchedEffect
+        }
+        previousUrl = shownUrl.ifBlank { null }
+        shownUrl = coverUrl
+        fade.snapTo(0f)
+        fade.animateTo(1f, animationSpec = tween(520, easing = FastOutSlowInEasing))
+        previousUrl = null
+    }
+
+    val baseAlpha = if (active) 0.85f else 0.78f
+    val t = fade.value
+    Box(Modifier.fillMaxSize()) {
+        val old = previousUrl
+        if (!old.isNullOrBlank()) {
+            MiniBackdropLayer(old, (1f - t) * baseAlpha, 1.08f + 0.045f * t, blurPx)
+        }
+        if (shownUrl.isNotBlank()) {
+            MiniBackdropLayer(shownUrl, t * baseAlpha, 1.035f + 0.045f * t, blurPx)
+        }
+    }
+}
+
 /** 统一封面：无图/加载失败时显示音符占位，避免一片空白（播放器与列表共用） */
 @Composable
 internal fun MusicCover(
@@ -2856,6 +3280,9 @@ internal fun MusicCover(
     }
 }
 
+/** 模糊底专用低分辨率封面：CDN 支持 R<w>x<h> 缩略图，避免与清晰封面重复加载全分辨率图 */
+private fun blurThumbUrl(url: String): String = url.replace(Regex("R\\d+x\\d+"), "R100x100")
+
 /**
  * 推荐歌单卡片（对齐参考图）：
  * 整卡 3:4，背景是封面模糊铺满；上方是清晰封面（底部压暗，
@@ -2875,6 +3302,7 @@ private fun RecommendPlaylistCard(
     onDownKey: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    var blurFallback by remember(playlist.coverUrl) { mutableStateOf(false) }
     val cardShape = RoundedCornerShape(7.dp)
     val imageShape = RoundedCornerShape(7.dp)
     FocusableItem(
@@ -2894,11 +3322,13 @@ private fun RecommendPlaylistCard(
             if (playlist.coverUrl.isNotBlank()) {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(playlist.coverUrl)
+                        .data(if (blurFallback) playlist.coverUrl else blurThumbUrl(playlist.coverUrl))
+                        .size(96)
                         .crossfade(false)
                         .build(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    onError = { if (!blurFallback) blurFallback = true },
                     modifier = Modifier.fillMaxSize()
                         .blur(16.dp, BlurredEdgeTreatment.Unbounded),
                 )
@@ -3176,6 +3606,7 @@ internal fun MusicSongRow(
     /** 大行左侧显示序号（专辑曲目列表用） */
     showOrderNumber: Boolean = false,
     focusScale: Float = 1.02f,
+    canFocusEnabled: Boolean = true,
     onFocused: () -> Unit = {},
     onDownKey: (() -> Unit)? = null,
     onPlay: () -> Unit,
@@ -3187,6 +3618,7 @@ internal fun MusicSongRow(
         leftBoundary = true, rightBoundary = true,
         upBoundary = upBoundary, downBoundary = false,
         requester = requester,
+        canFocusEnabled = canFocusEnabled,
         onFocused = onFocused,
         onDownKey = onDownKey,
         onClick = onPlay,
@@ -3280,7 +3712,11 @@ internal fun MusicSongRow(
             }
             if (song.durationText.isNotBlank()) {
                 Spacer(Modifier.width(10.dp))
-                Text(song.durationText, color = TextSecondary, fontSize = 12.sp)
+                Text(
+                    song.durationText,
+                    color = if (playing || active) Color.White.copy(alpha = 0.92f) else TextSecondary,
+                    fontSize = 12.sp,
+                )
             } else if (isMv) {
                 Spacer(Modifier.width(10.dp))
                 Box(

@@ -50,10 +50,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +70,7 @@ import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -97,6 +101,7 @@ import com.neotv.app.theme.Gold
 import com.neotv.app.theme.SurfaceLight
 import com.neotv.app.theme.TvFocus
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
 
@@ -123,9 +128,9 @@ internal fun MusicPlayerView(
     isPlaying: Boolean,
     source: MusicPlaySource?,
     lyrics: List<LyricLine>,
-    currentLine: Int,
-    positionMs: Long,
-    durationMs: Long,
+    /** 播放进度/总时长以 State 传入：只在进度条与歌词面板内部读取，避免整页每 350ms 重组 */
+    positionState: State<Long>,
+    durationState: State<Long>,
     resolving: Boolean,
     error: String?,
     showQueue: Boolean,
@@ -145,8 +150,9 @@ internal fun MusicPlayerView(
     playButtonRequester: FocusRequester,
     albumButtonRequester: FocusRequester,
     artistButtonRequester: FocusRequester,
-    /** 过渡期间关闭焦点资格，避免迷你条与全屏播放器同时争抢焦点 */
-    focusEnabled: Boolean = true,
+    /** 播放器是否处于激活（全屏可见、未被 MV/抽屉遮挡）状态：以 State 下沉，
+     *  焦点资格 / 进度刷新 / 歌词同步 / 唱片旋转都在内部按需读取，切换可见性不触发整树重组 */
+    activeState: State<Boolean>,
 ) {
     val hasMv = !track.mvVid.isNullOrBlank()
     val mvRequester = remember { FocusRequester() }
@@ -154,11 +160,15 @@ internal fun MusicPlayerView(
     val prevRequester = remember { FocusRequester() }
     val nextRequester = remember { FocusRequester() }
     val sliderRequester = remember { FocusRequester() }
-    var sliderFocused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        delay(220)
-        runCatching { playButtonRequester.requestFocus() }
+    // 每次展开全屏后把焦点落到播放键（预挂载期间 active=false 不会抢焦点）
+    LaunchedEffect(activeState) {
+        snapshotFlow { activeState.value }.collectLatest { active ->
+            if (active) {
+                delay(160)
+                runCatching { playButtonRequester.requestFocus() }
+            }
+        }
     }
 
     // 播放队列焦点：打开落焦当前歌曲并居中，关闭回到队列按钮
@@ -182,34 +192,33 @@ internal fun MusicPlayerView(
         } else if (queueWasShown) {
             queueWasShown = false
             queueFollower.cancel()
-            // 队列关闭时立即把焦点交给队列按钮，不等出场动画结束，避免焦点先闪到收起按钮再跳回
-            runCatching { queueButtonRequester.requestFocus() }
-            repeat(4) {
-                delay(40)
-                runCatching { queueButtonRequester.requestFocus() }
+            // 队列关闭时立即把焦点交给队列按钮，不等出场动画结束，避免焦点先闪到收起按钮再跳回；
+            // 成功后即停，避免在后续几帧把用户刚移走的方向焦点又拽回队列按钮
+            if (!runCatching { queueButtonRequester.requestFocus() }.isSuccess) {
+                for (attempt in 0 until 4) {
+                    delay(40)
+                    if (runCatching { queueButtonRequester.requestFocus() }.isSuccess) break
+                }
             }
         }
     }
 
-    // 唱片匀速旋转：暂停停在当前角度，恢复接着转；每圈 +360 避免回跳；切歌从 0 重新开始
+    // 唱片匀速旋转：暂停停在当前角度，恢复接着转；每圈 +360 避免回跳；切歌从 0 重新开始。
+    // 预挂载隐藏期间不旋转，避免后台每帧刷新的无谓开销
     val discRotation = remember(track.id) { Animatable(0f) }
-    LaunchedEffect(isPlaying, track.id) {
-        if (isPlaying) {
-            while (true) {
-                val start = discRotation.value
-                discRotation.animateTo(start + 360f, tween(24000, easing = LinearEasing))
+    LaunchedEffect(isPlaying, track.id, activeState) {
+        snapshotFlow { activeState.value }.collectLatest { active ->
+            if (isPlaying && active) {
+                while (true) {
+                    val start = discRotation.value
+                    discRotation.animateTo(start + 360f, tween(24000, easing = LinearEasing))
+                }
+            } else {
+                discRotation.stop()
             }
-        } else {
-            discRotation.stop()
         }
     }
 
-    val ratio = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    val smoothRatio by animateFloatAsState(
-        targetValue = ratio,
-        animationSpec = tween(320, easing = LinearEasing),
-        label = "progress",
-    )
     val noSource = error != null && source == null
     val qualityText = when {
         noSource -> "无音源"
@@ -239,7 +248,7 @@ internal fun MusicPlayerView(
                 FocusableItem(
                     isFocusTarget = false,
                     leftBoundary = true, rightBoundary = true, upBoundary = true, downBoundary = false,
-                    canFocusEnabled = focusEnabled,
+                    canFocusEnabledState = activeState,
                     // 向下先到进度条（与从进度条按上键回收起按钮对称），不再直接跳到播放按钮
                     downFocus = sliderRequester,
                     requester = closeRequester,
@@ -414,12 +423,29 @@ internal fun MusicPlayerView(
                 Spacer(Modifier.width(8.dp))
 
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+                    // 当前歌词行由进度派生：进度 350ms 更新但行未变时不触发歌词区重组，
+                    // 只有真正换行时才重组歌词区并触发滚动动画
+                    val currentLine by remember(lyrics, activeState) {
+                        derivedStateOf {
+                            // 预挂载隐藏时不订阅进度：避免后台每 350ms 触发歌词区计算/重组
+                            if (!activeState.value) return@derivedStateOf 0
+                            val pos = positionState.value
+                            var idx = -1
+                            for (i in lyrics.indices) {
+                                if (lyrics[i].timeMs <= pos) idx = i else break
+                            }
+                            idx
+                        }
+                    }
                     val density = LocalDensity.current
                     val viewportPx = constraints.maxHeight.toFloat()
                     val lineHeight = 34.dp
                     val linePx = with(density) { lineHeight.toPx() }
                     val padPx = ((viewportPx - linePx) / 2f).coerceAtLeast(0f)
                     val padDp = with(density) { padPx.toDp() }
+                    // 只渲染当前行上下若干行：整首歌词几十行全部组合/排版在首次进入全屏时非常耗时，
+                    // 窗口外本来就被上下渐隐遮罩盖住，按行高窗口化后组合量从几十行降到十几行
+                    val lyricWindow = ((viewportPx / 2f) / linePx).toInt().coerceIn(4, 14) + 3
                     // 歌词滚动位置（px）：两层歌词共用同一个偏移，保证清晰层与模糊层完全对齐
                     val lyricOffset = remember { Animatable(0f) }
 
@@ -485,8 +511,9 @@ internal fun MusicPlayerView(
                     } else {
                         // 上下两端渐隐：文字保持清晰，只通过竖向透明度蒙版让靠近上/下
                         // 两端的行逐渐变淡直至透明（不做高斯模糊，避免文字糊成一片）
-                        val ramp = with(density) { 96.dp.toPx() }.coerceAtMost(viewportPx * 0.32f)
-                        val rampFraction = (ramp / viewportPx).coerceIn(0.05f, 0.45f)
+                        val safeViewportPx = viewportPx.coerceAtLeast(1f)
+                        val ramp = with(density) { 96.dp.toPx() }.coerceAtMost(safeViewportPx * 0.32f)
+                        val rampFraction = (ramp / safeViewportPx).coerceIn(0.05f, 0.45f)
                         val edgeMask = Brush.verticalGradient(
                             0f to Color.Transparent,
                             rampFraction to Color.Black,
@@ -509,8 +536,16 @@ internal fun MusicPlayerView(
                                     .offset { IntOffset(0, -lyricOffset.value.roundToInt()) }
                                     .padding(horizontal = 4.dp),
                             ) {
-                                Spacer(Modifier.height(padDp))
-                                lyrics.forEachIndexed { index, line ->
+                                val winStart = (currentLine - lyricWindow).coerceAtLeast(0)
+                                val winEnd = (currentLine + lyricWindow).coerceAtMost(lyrics.lastIndex)
+                                // 用留白补齐窗口外的行高，保证当前行和整列偏移对齐不变
+                                val topPadDp = with(density) { (padPx + winStart * linePx).toDp() }
+                                val bottomPadDp = with(density) {
+                                    (padPx + (lyrics.lastIndex - winEnd) * linePx).toDp()
+                                }
+                                Spacer(Modifier.height(topPadDp))
+                                for (index in winStart..winEnd) {
+                                    val line = lyrics[index]
                                     val active = index == currentLine
                                     Box(
                                         Modifier.fillMaxWidth().height(lineHeight),
@@ -528,7 +563,7 @@ internal fun MusicPlayerView(
                                         )
                                     }
                                 }
-                                Spacer(Modifier.height(padDp))
+                                Spacer(Modifier.height(bottomPadDp))
                             }
                         }
                     }
@@ -538,93 +573,18 @@ internal fun MusicPlayerView(
             Spacer(Modifier.height(2.dp))
 
             // ---- 底部控制台：时间轴 + 播放控制 + 队列 ----
-            val timeColor by animateColorAsState(
-                targetValue = if (sliderFocused) Accent else Color.White.copy(alpha = 0.62f),
-                animationSpec = tween(180, easing = TvFocus.FOCUS_EASING),
-                label = "sliderTimeColor",
+            // 进度条与时间显示单独成组件：只有它订阅 positionState / durationState，
+            // 进度刷新和滑块平滑动画不会重组整页播放器
+            PlayerProgressRow(
+                manager = manager,
+                positionState = positionState,
+                durationState = durationState,
+                activeState = activeState,
+                sliderRequester = sliderRequester,
+                upFocus = closeRequester,
+                downFocus = playButtonRequester,
+                onPlayClick = onPlayClick,
             )
-            Row(
-                Modifier.fillMaxWidth().height(22.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    formatTime(positionMs),
-                    color = timeColor,
-                    fontSize = 10.5.sp,
-                    fontWeight = if (sliderFocused) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.width(36.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                // 进度条可聚焦：左右键 ±5s；确定键播放/暂停；菜单键 -10s。
-                // 聚焦不做整体缩放（长度不变），只放大滑块、加粗轨道，时间数字变主题色
-                FocusableItem(
-                    isFocusTarget = false,
-                    leftBoundary = false, rightBoundary = false,
-                    upBoundary = false, downBoundary = false,
-                    canFocusEnabled = focusEnabled,
-                    upFocus = closeRequester, downFocus = playButtonRequester,
-                    onLeftKey = { manager.seekBy(-5_000L) },
-                    onRightKey = { manager.seekBy(5_000L) },
-                    onFocused = { sliderFocused = true },
-                    onLostFocus = { sliderFocused = false },
-                    onClick = { onPlayClick() },
-                    onMenuKey = { manager.seekBy(-10_000L) },
-                    requester = sliderRequester,
-                    shape = RoundedCornerShape(8.dp),
-                    backgroundColor = Color.Transparent,
-                    focusedBackgroundColor = Color.Transparent,
-                    focusBorderEnabled = false,
-                    focusScale = 1f,
-                    modifier = Modifier.weight(1f).height(22.dp),
-                ) { active ->
-                    BoxWithConstraints(Modifier.fillMaxSize()) {
-                        val focusSpec = tween<Dp>(180, easing = TvFocus.FOCUS_EASING)
-                        val thumb by animateDpAsState(
-                            targetValue = if (active) 15.dp else 8.dp,
-                            animationSpec = focusSpec,
-                            label = "sliderThumb",
-                        )
-                        val trackHeight by animateDpAsState(
-                            targetValue = if (active) 6.dp else 3.dp,
-                            animationSpec = focusSpec,
-                            label = "sliderTrackHeight",
-                        )
-                        val trackColor by animateColorAsState(
-                            targetValue = Color.White.copy(alpha = if (active) 0.22f else 0.14f),
-                            animationSpec = tween(180, easing = TvFocus.FOCUS_EASING),
-                            label = "sliderTrackColor",
-                        )
-                        Box(
-                            Modifier.align(Alignment.Center).fillMaxWidth()
-                                .height(trackHeight)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(trackColor),
-                        ) {
-                            Box(
-                                Modifier.fillMaxHeight()
-                                    .fillMaxWidth(smoothRatio.coerceIn(0f, 1f))
-                                    .background(Brush.horizontalGradient(listOf(Accent, AccentEnd))),
-                            )
-                        }
-                        Box(
-                            Modifier.align(Alignment.CenterStart)
-                                .offset(x = (maxWidth - thumb) * smoothRatio.coerceIn(0f, 1f))
-                                .size(thumb)
-                                .clip(CircleShape)
-                                .background(Color.White),
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    formatTime(durationMs),
-                    color = timeColor,
-                    fontSize = 10.5.sp,
-                    fontWeight = if (sliderFocused) FontWeight.Bold else FontWeight.Normal,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.width(36.dp),
-                )
-            }
             Spacer(Modifier.height(4.dp))
             Box(Modifier.fillMaxWidth().height(46.dp)) {
                 // 左侧：专辑 / 歌手入口（对应极简TV 点击歌名/歌手进入的详情页）
@@ -636,7 +596,7 @@ internal fun MusicPlayerView(
                         isFocusTarget = false,
                         leftBoundary = true, rightBoundary = false,
                         upBoundary = false, downBoundary = false,
-                        canFocusEnabled = focusEnabled,
+                        canFocusEnabledState = activeState,
                         upFocus = sliderRequester,
                         onRightKey = { runCatching { artistButtonRequester.requestFocus() } },
                         requester = albumButtonRequester,
@@ -663,7 +623,7 @@ internal fun MusicPlayerView(
                         isFocusTarget = false,
                         leftBoundary = false, rightBoundary = false,
                         upBoundary = false, downBoundary = false,
-                        canFocusEnabled = focusEnabled,
+                        canFocusEnabledState = activeState,
                         upFocus = sliderRequester,
                         onLeftKey = { runCatching { albumButtonRequester.requestFocus() } },
                         onRightKey = { runCatching { prevRequester.requestFocus() } },
@@ -696,7 +656,7 @@ internal fun MusicPlayerView(
                         size = 34.dp, iconSize = 15.dp,
                         requester = prevRequester,
                         leftBoundary = false,
-                        canFocusEnabled = focusEnabled,
+                        canFocusEnabledState = activeState,
                         upFocus = sliderRequester,
                         onLeftKey = { runCatching { artistButtonRequester.requestFocus() } },
                         onRightKey = { runCatching { playButtonRequester.requestFocus() } },
@@ -707,7 +667,7 @@ internal fun MusicPlayerView(
                         desc = if (isPlaying) "暂停" else "播放",
                         size = 46.dp, iconSize = 20.dp, primary = true,
                         requester = playButtonRequester,
-                        canFocusEnabled = focusEnabled,
+                        canFocusEnabledState = activeState,
                         upFocus = sliderRequester,
                         onLeftKey = { runCatching { prevRequester.requestFocus() } },
                         onRightKey = { runCatching { nextRequester.requestFocus() } },
@@ -717,7 +677,7 @@ internal fun MusicPlayerView(
                         iconRes = R.drawable.ic_skip_forward, desc = "下一首",
                         size = 34.dp, iconSize = 15.dp,
                         requester = nextRequester,
-                        canFocusEnabled = focusEnabled,
+                        canFocusEnabledState = activeState,
                         upFocus = sliderRequester,
                         onLeftKey = { runCatching { playButtonRequester.requestFocus() } },
                         onRightKey = {
@@ -736,7 +696,7 @@ internal fun MusicPlayerView(
                             isFocusTarget = false,
                             leftBoundary = false, rightBoundary = false,
                             upBoundary = false, downBoundary = false,
-                            canFocusEnabled = focusEnabled,
+                            canFocusEnabledState = activeState,
                             upFocus = sliderRequester,
                             requester = mvRequester,
                             onFocused = {},
@@ -780,7 +740,7 @@ internal fun MusicPlayerView(
                         isFocusTarget = false,
                         leftBoundary = false, rightBoundary = false,
                         upBoundary = false, downBoundary = false,
-                        canFocusEnabled = focusEnabled,
+                        canFocusEnabledState = activeState,
                         upFocus = sliderRequester,
                         requester = modeButtonRequester,
                         onFocused = {},
@@ -813,7 +773,7 @@ internal fun MusicPlayerView(
                         isFocusTarget = false,
                         leftBoundary = false, rightBoundary = true,
                         upBoundary = false, downBoundary = false,
-                        canFocusEnabled = focusEnabled,
+                        canFocusEnabledState = activeState,
                         upFocus = sliderRequester,
                         requester = queueButtonRequester,
                         onFocused = {},
@@ -860,13 +820,16 @@ internal fun MusicPlayerView(
             ) + fadeOut(tween(180)),
             modifier = Modifier.align(Alignment.CenterEnd),
         ) {
-            Column(
+            Box(
                 Modifier.fillMaxHeight().width(252.dp)
                     .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-                    .background(Color(0xFF101016).copy(alpha = 0.97f))
                     .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
-                    .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
             ) {
+                PanelBackdrop(Modifier.matchParentSize())
+                Column(
+                    Modifier.fillMaxSize()
+                        .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 8.dp),
+                ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -901,7 +864,7 @@ internal fun MusicPlayerView(
                             isFocusTarget = false,
                             leftBoundary = true, rightBoundary = true,
                             upBoundary = index == 0, downBoundary = index == queue.lastIndex,
-                            canFocusEnabled = focusEnabled,
+                            canFocusEnabledState = activeState,
                             requester = if (isCurrent) currentSongRequester else null,
                             // 焦点上下居中：与音乐首页同一套跟随器（单按走缓动、连发瞬时对齐）
                             onFocused = { queueFollower.centerList(queueListState, index) },
@@ -979,8 +942,136 @@ internal fun MusicPlayerView(
                     }
                 }
                 }
+                }
             }
         }
+    }
+}
+
+/**
+ * 全屏播放器进度条 + 左右时间：独立小组件，只在这里读取 positionState / durationState；
+ * 滑块平滑动画与填充比例都在绘制/布局 lambda 内读取，动画帧不触发重组。
+ */
+@Composable
+private fun PlayerProgressRow(
+    manager: PlayerManager,
+    positionState: State<Long>,
+    durationState: State<Long>,
+    activeState: State<Boolean>,
+    sliderRequester: FocusRequester,
+    upFocus: FocusRequester,
+    downFocus: FocusRequester,
+    onPlayClick: () -> Unit,
+) {
+    var sliderFocused by remember { mutableStateOf(false) }
+    // 预挂载隐藏时不订阅进度，避免每 350ms 后台重组
+    val active = activeState.value
+    val positionMs = if (active) positionState.value else 0L
+    val durationMs = if (active) durationState.value else 0L
+    val ratio = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    // 350ms 轮询的进度用 320ms 线性动画追上，避免进度条一跳一跳
+    val smoothRatio = remember { Animatable(ratio) }
+    LaunchedEffect(ratio, active) {
+        if (!active) return@LaunchedEffect
+        runCatching { smoothRatio.animateTo(ratio, tween(320, easing = LinearEasing)) }
+    }
+    val timeColor by animateColorAsState(
+        targetValue = if (sliderFocused) Accent else Color.White.copy(alpha = 0.62f),
+        animationSpec = tween(180, easing = TvFocus.FOCUS_EASING),
+        label = "sliderTimeColor",
+    )
+    Row(
+        Modifier.fillMaxWidth().height(22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            formatTime(positionMs),
+            color = timeColor,
+            fontSize = 10.5.sp,
+            fontWeight = if (sliderFocused) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.width(36.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        // 进度条可聚焦：左右键 ±5s；确定键播放/暂停；菜单键 -10s。
+        // 聚焦不做整体缩放（长度不变），只放大滑块、加粗轨道，时间数字变主题色
+        FocusableItem(
+            isFocusTarget = false,
+            leftBoundary = false, rightBoundary = false,
+            upBoundary = false, downBoundary = false,
+            canFocusEnabledState = activeState,
+            upFocus = upFocus, downFocus = downFocus,
+            onLeftKey = { manager.seekBy(-5_000L) },
+            onRightKey = { manager.seekBy(5_000L) },
+            onFocused = { sliderFocused = true },
+            onLostFocus = { sliderFocused = false },
+            onClick = { onPlayClick() },
+            onMenuKey = { manager.seekBy(-10_000L) },
+            requester = sliderRequester,
+            shape = RoundedCornerShape(8.dp),
+            backgroundColor = Color.Transparent,
+            focusedBackgroundColor = Color.Transparent,
+            focusBorderEnabled = false,
+            focusScale = 1f,
+            modifier = Modifier.weight(1f).height(22.dp),
+        ) { active ->
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val focusSpec = tween<Dp>(180, easing = TvFocus.FOCUS_EASING)
+                val thumb by animateDpAsState(
+                    targetValue = if (active) 15.dp else 8.dp,
+                    animationSpec = focusSpec,
+                    label = "sliderThumb",
+                )
+                val trackHeight by animateDpAsState(
+                    targetValue = if (active) 6.dp else 3.dp,
+                    animationSpec = focusSpec,
+                    label = "sliderTrackHeight",
+                )
+                val trackColor by animateColorAsState(
+                    targetValue = Color.White.copy(alpha = if (active) 0.22f else 0.14f),
+                    animationSpec = tween(180, easing = TvFocus.FOCUS_EASING),
+                    label = "sliderTrackColor",
+                )
+                val density = LocalDensity.current
+                val thumbPx = with(density) { thumb.toPx() }
+                val trackPx = constraints.maxWidth.toFloat()
+                Box(
+                    Modifier.align(Alignment.Center).fillMaxWidth()
+                        .height(trackHeight)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(trackColor),
+                ) {
+                    Box(
+                        Modifier.fillMaxHeight().fillMaxWidth()
+                            .graphicsLayer {
+                                scaleX = smoothRatio.value.coerceIn(0f, 1f)
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .background(Brush.horizontalGradient(listOf(Accent, AccentEnd))),
+                    )
+                }
+                Box(
+                    Modifier.align(Alignment.CenterStart)
+                        .offset {
+                            IntOffset(
+                                ((trackPx - thumbPx) * smoothRatio.value.coerceIn(0f, 1f)).roundToInt(),
+                                0,
+                            )
+                        }
+                        .size(thumb)
+                        .clip(CircleShape)
+                        .background(Color.White),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            formatTime(durationMs),
+            color = timeColor,
+            fontSize = 10.5.sp,
+            fontWeight = if (sliderFocused) FontWeight.Bold else FontWeight.Normal,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(36.dp),
+        )
     }
 }
 
@@ -1035,7 +1126,7 @@ private fun PlayerCircleButton(
     upFocus: FocusRequester? = null,
     onLeftKey: (() -> Unit)? = null,
     onRightKey: (() -> Unit)? = null,
-    canFocusEnabled: Boolean = true,
+    canFocusEnabledState: State<Boolean>? = null,
     onClick: () -> Unit,
 ) {
     Box(
@@ -1058,7 +1149,7 @@ private fun PlayerCircleButton(
             isFocusTarget = false,
             leftBoundary = leftBoundary, rightBoundary = false,
             upBoundary = false, downBoundary = false,
-            canFocusEnabled = canFocusEnabled,
+            canFocusEnabledState = canFocusEnabledState,
             upFocus = upFocus,
             onLeftKey = onLeftKey, onRightKey = onRightKey,
             requester = requester,

@@ -2,10 +2,14 @@ package com.neotv.app.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
@@ -39,7 +43,9 @@ fun CinemaBackdrop(modifier: Modifier = Modifier) {
         val grainPx = (screenWidth / 1920f).roundToInt().coerceIn(1, 3)
         buildGrainBrush(grainPx)
     }
-    Canvas(modifier) {
+    // 独立绘制层：底图放大 + 颗粒着色器只需光栅化一次并缓存为纹理，
+    // 上层列表滚动/焦点动画重绘时只做合成，不会反复重画整屏高采样底图（影视首页滚动卡顿主因之一）
+    Canvas(modifier.graphicsLayer()) {
         drawImage(
             image = image,
             dstOffset = IntOffset.Zero,
@@ -48,6 +54,21 @@ fun CinemaBackdrop(modifier: Modifier = Modifier) {
         )
         // 极淡的静态颗粒，黑白颗粒等概率、平均亮度不变
         grain?.let { drawRect(brush = it, alpha = GRAIN_ALPHA) }
+    }
+}
+
+/**
+ * 浮层抽屉（专辑 / 歌手 / 播放队列）共用的淡淡背景：
+ * 不透明深色打底不透下层按钮，再叠高透明度（低强度）的影院底图，只留隐约光斑与颗粒。
+ */
+@Composable
+internal fun PanelBackdrop(
+    modifier: Modifier = Modifier,
+    backdropAlpha: Float = 0.20f,
+) {
+    Box(modifier) {
+        Box(Modifier.matchParentSize().background(Color(0xFF101016)))
+        CinemaBackdrop(Modifier.matchParentSize().graphicsLayer { alpha = backdropAlpha })
     }
 }
 

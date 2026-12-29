@@ -2,6 +2,8 @@ package com.neotv.app.data
 
 import android.util.Log
 import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.neotv.app.model.LyricLine
 import com.neotv.app.model.MusicCatalogPage
@@ -12,12 +14,19 @@ import com.neotv.app.model.MusicPlaylist
 import com.neotv.app.model.MusicRank
 import com.neotv.app.model.MusicTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -36,43 +45,53 @@ class MusicRepository {
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        // 整个 call 的总时长上限，避免串行兜底解析长时间挂住
+        .callTimeout(25, TimeUnit.SECONDS)
         .build()
 
     private val chartCache = ConcurrentHashMap<Int, MusicChart>()
     private val lyricsCache = ConcurrentHashMap<String, List<LyricLine>>()
-    private val mvUrlCache = ConcurrentHashMap<String, String?>()
+    private val mvUrlCache = ConcurrentHashMap<String, String>()
     private val catalogCache = ConcurrentHashMap<String, MusicCatalogPage>()
     @Volatile private var topListCache: List<MusicRank>? = null
 
-    private fun get(url: String, referer: String? = null): String? = try {
-        val builder = Request.Builder().url(url).header("User-Agent", UA)
-        if (referer != null) builder.header("Referer", referer)
-        client.newCall(builder.build()).execute().use { it.body?.string() }
-    } catch (e: Exception) {
-        Log.w(TAG, "GET failed: ${e.message}")
-        null
+    /** 可取消的 OkHttp 请求：协程取消时立即取消底层 Call，不再占着 IO 线程等满超时 */
+    private suspend fun execute(request: Request): String? = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation { runCatching { call.cancel() } }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    Log.w(TAG, "HTTP failed: ${e.message}")
+                    cont.resume(null) {}
+                }
+            }
+            override fun onResponse(call: Call, response: Response) {
+                val body = response.use { runCatching { it.body?.string() }.getOrNull() }
+                if (cont.isActive) cont.resume(body) {}
+            }
+        })
     }
 
-    private fun postJson(url: String, body: String, referer: String? = null): String? = try {
+    private suspend fun get(url: String, referer: String? = null): String? {
+        val builder = Request.Builder().url(url).header("User-Agent", UA)
+        if (referer != null) builder.header("Referer", referer)
+        return execute(builder.build())
+    }
+
+    private suspend fun postJson(url: String, body: String, referer: String? = null): String? {
         val builder = Request.Builder().url(url)
             .header("User-Agent", UA)
             .header("Content-Type", "application/json; charset=UTF-8")
         if (referer != null) builder.header("Referer", referer)
-        client.newCall(builder.post(body.toRequestBody("application/json".toMediaType())).build())
-            .execute().use { it.body?.string() }
-    } catch (e: Exception) {
-        Log.w(TAG, "POST failed: ${e.message}")
-        null
+        return execute(builder.post(body.toRequestBody("application/json".toMediaType())).build())
     }
 
-    private fun postForm(url: String, params: Map<String, String>): String? = try {
+    private suspend fun postForm(url: String, params: Map<String, String>): String? {
         val form = FormBody.Builder().apply { params.forEach { (k, v) -> add(k, v) } }.build()
         val request = Request.Builder().url(url).header("User-Agent", UA)
             .header("Referer", "https://flac.music.hi.cn/").post(form).build()
-        client.newCall(request).execute().use { it.body?.string() }
-    } catch (e: Exception) {
-        Log.w(TAG, "FORM failed: ${e.message}")
-        null
+        return execute(request)
     }
 
     private fun obj(text: String?): JsonObject? = try {
@@ -98,7 +117,7 @@ class MusicRepository {
         addProperty("needNewCode", 1); addProperty("uin", "0")
     }
 
-    private fun qqGet(vararg reqs: Pair<String, JsonObject>): JsonObject? {
+    private suspend fun qqGet(vararg reqs: Pair<String, JsonObject>): JsonObject? {
         val data = JsonObject().apply { add("comm", comm()); reqs.forEach { add(it.first, it.second) } }
         val url = "https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=" +
             URLEncoder.encode(data.toString(), "UTF-8")
@@ -126,42 +145,38 @@ class MusicRepository {
     /** 提取歌曲的 MV vid：搜索结果与 CgiGetTrackInfo 的 mv 字段均为 { vid, id, ... } */
     private fun mvVidOf(song: JsonObject?): String {
         if (song == null) return ""
-        val mv = song.get("mv")
-        if (mv != null && !mv.isJsonNull) {
-            if (mv.isJsonObject) return mv.asJsonObject.str("vid").trim()
-            val raw = runCatching { mv.asString }.getOrNull().orEmpty().trim()
-            if (raw.isNotBlank() && raw != "0") return raw
-        }
-        return ""
+        val mv = song.get("mv") ?: return ""
+        val vid = mv.objOrNull().str("vid").trim()
+            .ifBlank { mv.optStr().trim() }
+        return vid.takeIf { it.isNotBlank() && it != "0" }.orEmpty()
     }
 
     /** 取主歌手的 QQ mid（打开歌手详情用） */
     private fun singerMidOf(song: JsonObject): String {
-        val arr = song.getAsJsonArray("singer") ?: return song.str("singerMid")
-        return arr.firstOrNull()?.let { runCatching { it.asJsonObject.str("mid") }.getOrNull() }.orEmpty()
+        val arr = song.optArr("singer") ?: return song.str("singerMid")
+        return arr.optObjAt(0).str("mid").ifBlank { song.str("singerMid") }
     }
 
     private fun singersOf(song: JsonObject): String {
-        val arr = song.getAsJsonArray("singer") ?: return song.str("singerName")
-        val names = arr.mapNotNull { runCatching { it.asJsonObject.str("name") }.getOrNull() }
-            .filter { it.isNotBlank() }
+        val arr = song.optArr("singer") ?: return song.str("singerName")
+        val names = arr.mapNotNull { it.objOrNull().str("name")?.takeIf { it.isNotBlank() } }
         return names.joinToString("/").ifBlank { song.str("singerName") }
     }
 
     private fun songFromSearch(song: JsonObject): MusicTrack? {
-        val id = song.get("id")?.asString?.takeIf { it != "0" } ?: return null
+        val id = song.get("id").optStr().takeIf { it.isNotBlank() && it != "0" } ?: return null
         val title = song.str("title").ifBlank { song.str("name") }
         if (title.isBlank()) return null
-        val album = song.getAsJsonObject("album")
-        val albumMid = album?.str("mid").orEmpty()
-        val pmid = album?.str("pmid").orEmpty()
+        val album = song.optObj("album")
+        val albumMid = album.str("mid")
+        val pmid = album.str("pmid")
         return MusicTrack(
             id = id,
             title = title,
             artist = singersOf(song),
-            album = album?.str("name").orEmpty(),
+            album = album.str("name"),
             coverUrl = albumCover(albumMid, pmid, song.str("cover")),
-            durationSec = song.get("interval")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
+            durationSec = song.optInt("interval"),
             mid = song.str("mid"),
             albumMid = albumMid,
             singerMid = singerMidOf(song),
@@ -182,14 +197,13 @@ class MusicRepository {
             add("req_0", req("music.search.SearchCgiService", "DoSearchForQQMusicDesktop", param))
         }
         val root = obj(postJson("https://u.y.qq.com/cgi-bin/musicu.fcg", body.toString(), "https://y.qq.com/"))
-        val list = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
-            ?.getAsJsonObject("body")?.getAsJsonObject("song")?.getAsJsonArray("list")
+        val list = root.optObj("req_0").optObj("data").optObj("body").optObj("song").optArr("list")
             ?: return@withContext emptyList()
-        list.mapNotNull { runCatching { songFromSearch(it.asJsonObject) }.getOrNull() }
+        list.mapNotNull { it.objOrNull()?.let(::songFromSearch) }
     }
 
     /** 批量歌曲详情：补全 mid / 专辑 / 时长 / 封面（每批 50 首） */
-    private fun trackDetails(ids: List<String>): Map<String, JsonObject> {
+    private suspend fun trackDetails(ids: List<String>): Map<String, JsonObject> {
         val result = mutableMapOf<String, JsonObject>()
         ids.chunked(50).forEach { chunk ->
             val numeric = chunk.mapNotNull { it.toLongOrNull() }
@@ -201,25 +215,22 @@ class MusicRepository {
                 add("modify_stamp", gson.toJsonTree(List(numeric.size) { 0 }))
             }
             val root = qqGet("req_0" to req("music.trackInfo.UniformRuleCtrl", "CgiGetTrackInfo", param))
-            val tracks = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
-                ?.getAsJsonArray("tracks") ?: return@forEach
+            val tracks = root.optObj("req_0").optObj("data").optArr("tracks") ?: return@forEach
             tracks.forEach { el ->
-                runCatching {
-                    val o = el.asJsonObject
-                    val id = o.get("id")?.asString ?: return@runCatching
-                    result[id] = o
-                }
+                val o = el.objOrNull() ?: return@forEach
+                val id = o.get("id").optStr()
+                if (id.isNotBlank()) result[id] = o
             }
         }
         return result
     }
 
-    private fun chartPage(topId: Int, offset: Int, num: Int): JsonObject? {
+    private suspend fun chartPage(topId: Int, offset: Int, num: Int): JsonObject? {
         val param = JsonObject().apply {
             addProperty("topId", topId); addProperty("offset", offset); addProperty("num", num)
         }
         val root = qqGet("req_0" to req("musicToplist.ToplistInfoServer", "GetDetail", param))
-        return root?.getAsJsonObject("req_0")?.getAsJsonObject("data")?.getAsJsonObject("data")
+        return root.optObj("req_0").optObj("data").optObj("data")
     }
 
     /**
@@ -234,18 +245,16 @@ class MusicRepository {
         }
         val first = chartPage(topId, 0, if (maxSongs > 0) maxSongs else 100)
             ?: return@withContext MusicChart(topId = topId, title = "")
-        val totalNum = first.get("totalNum")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-        val rawSongs = mutableListOf<JsonObject>()
-        first.getAsJsonArray("song")?.forEach { el ->
-            runCatching { rawSongs += el.asJsonObject }
-        }
+        val totalNum = first.optInt("totalNum")
+        val rawSongs = first.optArr("song")?.mapNotNull { it.objOrNull() }?.toMutableList()
+            ?: mutableListOf()
         if (maxSongs <= 0) {
             var offset = rawSongs.size
             while (offset in 1 until totalNum.coerceAtMost(300)) {
                 val page = chartPage(topId, offset, 100) ?: break
-                val arr = page.getAsJsonArray("song") ?: break
+                val arr = page.optArr("song") ?: break
                 if (arr.size() == 0) break
-                arr.forEach { el -> runCatching { rawSongs += el.asJsonObject } }
+                arr.forEach { el -> el.objOrNull()?.let { rawSongs += it } }
                 offset += arr.size()
             }
         }
@@ -261,27 +270,22 @@ class MusicRepository {
         // MV 榜（如 topId=201）：接口返回的条目 songId 全为 0，只有 vid / title / singerName，
         // 无法按歌曲解析也不能拿 songId 当列表 key（会因 key 重复崩溃），改走 MV 分支
         val isMvChart = rawSongs.all { s ->
-            val sid = s.get("songId")?.takeIf { !it.isJsonNull }
-                ?.let { runCatching { it.asString }.getOrNull() }.orEmpty()
-            (sid.toLongOrNull() ?: 0L) <= 0L
+            (s.str("songId").toLongOrNull() ?: 0L) <= 0L
         } && rawSongs.any { it.str("vid").isNotBlank() }
         if (isMvChart) {
             val mvSongs = rawSongs.mapNotNull { s ->
-                runCatching {
-                    val vid = s.str("vid").trim()
-                    if (vid.isBlank()) return@runCatching null
-                    val title = s.str("title").trim()
-                    if (title.isBlank()) return@runCatching null
-                    MusicTrack(
-                        id = "mv_$vid",
-                        title = title,
-                        artist = s.str("singerName"),
-                        // MV 榜接口不带封面：按 QQ 音乐 MV 封面规则用 vid 拼接
-                        coverUrl = "https://y.gtimg.cn/music/photo_new/T015R640x360M000$vid.jpg",
-                        mvVid = vid,
-                        rank = s.get("rank")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
-                    )
-                }.getOrNull()
+                val vid = s.str("vid").trim()
+                val title = s.str("title").trim()
+                if (vid.isBlank() || title.isBlank()) return@mapNotNull null
+                MusicTrack(
+                    id = "mv_$vid",
+                    title = title,
+                    artist = s.str("singerName"),
+                    // MV 榜接口不带封面：按 QQ 音乐 MV 封面规则用 vid 拼接
+                    coverUrl = "https://y.gtimg.cn/music/photo_new/T015R640x360M000$vid.jpg",
+                    mvVid = vid,
+                    rank = s.optInt("rank"),
+                )
             }
             val mvChart = MusicChart(
                 topId = topId,
@@ -295,31 +299,28 @@ class MusicRepository {
             if (maxSongs <= 0 && mvSongs.isNotEmpty()) chartCache[topId] = mvChart
             return@withContext mvChart
         }
-        val ids = rawSongs.mapNotNull { runCatching { it.get("songId")?.asString }.getOrNull() }
+        val ids = rawSongs.mapNotNull { it.get("songId").optStr().takeIf { it.isNotBlank() } }
         val details = trackDetails(ids)
         val songs = rawSongs.mapNotNull { s ->
-            runCatching {
-                val songId = s.get("songId")?.asString ?: return@runCatching null
-                val d = details[songId]
-                val album = runCatching {
-                    d?.get("album")?.takeIf { !it.isJsonNull }?.asJsonObject
-                }.getOrNull()
-                val albumMid = (album?.str("mid").orEmpty()).ifBlank { s.str("albumMid") }
-                val pmid = album?.str("pmid").orEmpty()
-                MusicTrack(
-                    id = songId,
-                    title = (d?.str("name").orEmpty()).ifBlank { s.str("title") },
-                    artist = d?.let { singersOf(it) }.orEmpty().ifBlank { s.str("singerName") },
-                    album = album?.str("name").orEmpty(),
-                    coverUrl = albumCover(albumMid, pmid, s.str("cover")),
-                    durationSec = d?.get("interval")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
-                    mid = d?.str("mid").orEmpty(),
-                    albumMid = albumMid,
-                    singerMid = d?.let { singerMidOf(it) }.orEmpty().ifBlank { singerMidOf(s) },
-                    mvVid = mvVidOf(d).ifBlank { mvVidOf(s) },
-                    rank = s.get("rank")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
-                )
-            }.getOrNull()
+            val songId = s.get("songId").optStr()
+            if (songId.isBlank()) return@mapNotNull null
+            val d = details[songId]
+            val album = d.optObj("album")
+            val albumMid = album.str("mid").ifBlank { s.str("albumMid") }
+            val pmid = album.str("pmid")
+            MusicTrack(
+                id = songId,
+                title = d.str("name").ifBlank { s.str("title") },
+                artist = d?.let { singersOf(it) }.orEmpty().ifBlank { s.str("singerName") },
+                album = album.str("name"),
+                coverUrl = albumCover(albumMid, pmid, s.str("cover")),
+                durationSec = d.optInt("interval"),
+                mid = d.str("mid"),
+                albumMid = albumMid,
+                singerMid = d?.let { singerMidOf(it) }.orEmpty().ifBlank { singerMidOf(s) },
+                mvVid = mvVidOf(d).ifBlank { mvVidOf(s) },
+                rank = s.optInt("rank"),
+            )
         }
         val chart = MusicChart(
             topId = topId,
@@ -340,40 +341,38 @@ class MusicRepository {
     suspend fun topList(): List<MusicRank> = withContext(Dispatchers.IO) {
         topListCache?.let { return@withContext it }
         val root = qqGet("req_0" to req("music.musicToplist.Toplist", "GetAll", JsonObject()))
-        val groups = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
-            ?.getAsJsonArray("group") ?: return@withContext emptyList()
+        val groups = root.optObj("req_0").optObj("data").optArr("group")
+            ?: return@withContext emptyList()
         val result = mutableListOf<MusicRank>()
         groups.forEach { g ->
-            val groupObj = g.asJsonObject
+            val groupObj = g.objOrNull() ?: return@forEach
             val groupName = groupObj.str("groupName")
-            groupObj.getAsJsonArray("toplist")?.forEach { el ->
-                val o = el.asJsonObject
-                runCatching {
-                    val topId = o.get("topId")?.asInt ?: return@runCatching
-                    val title = o.str("title").ifBlank { return@runCatching }
-                    val cover = https(o.str("frontPicUrl").ifBlank { o.str("mbFrontPicUrl") })
-                    val songs = (o.getAsJsonArray("song") ?: return@runCatching).mapNotNull { s ->
-                        runCatching {
-                            val so = s.asJsonObject
-                            val id = so.get("songId")?.asString ?: return@runCatching null
-                            MusicTrack(
-                                id = id,
-                                title = so.str("title"),
-                                artist = so.str("singerName"),
-                                coverUrl = albumCover(so.str("albumMid"), cover = so.str("cover")),
-                                albumMid = so.str("albumMid"),
-                                singerMid = singerMidOf(so),
-                                mvVid = mvVidOf(so),
-                                rank = so.get("rank")?.takeIf { !it.isJsonNull }?.asInt ?: 0,
-                            )
-                        }.getOrNull()
-                    }
-                    result += MusicRank(
-                        topId = topId, title = title, coverUrl = cover,
-                        listenNum = o.get("listenNum")?.takeIf { !it.isJsonNull }?.asLong ?: 0L,
-                        updateTime = o.str("updateTime"), groupName = groupName, songs = songs,
+            groupObj.optArr("toplist")?.forEach { el ->
+                val o = el.objOrNull() ?: return@forEach
+                val topId = o.optInt("topId", -1)
+                if (topId < 0) return@forEach
+                val title = o.str("title").ifBlank { return@forEach }
+                val cover = https(o.str("frontPicUrl").ifBlank { o.str("mbFrontPicUrl") })
+                val songs = o.optArr("song")?.mapNotNull { s ->
+                    val so = s.objOrNull() ?: return@mapNotNull null
+                    val id = so.get("songId").optStr()
+                    if (id.isBlank()) return@mapNotNull null
+                    MusicTrack(
+                        id = id,
+                        title = so.str("title"),
+                        artist = so.str("singerName"),
+                        coverUrl = albumCover(so.str("albumMid"), cover = so.str("cover")),
+                        albumMid = so.str("albumMid"),
+                        singerMid = singerMidOf(so),
+                        mvVid = mvVidOf(so),
+                        rank = so.optInt("rank"),
                     )
-                }
+                }.orEmpty()
+                result += MusicRank(
+                    topId = topId, title = title, coverUrl = cover,
+                    listenNum = o.optLong("listenNum"),
+                    updateTime = o.str("updateTime"), groupName = groupName, songs = songs,
+                )
             }
         }
         if (result.isNotEmpty()) topListCache = result
@@ -392,7 +391,7 @@ class MusicRepository {
             addProperty("needSingingAnnotations", false); addProperty("type", 1)
         }
         val root = qqGet("req_0" to req("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", param))
-        var lrc = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")?.str("lyric").orEmpty()
+        var lrc = root.optObj("req_0").optObj("data").str("lyric")
         // 新版接口 crypt=0 返回 base64 明文
         if (lrc.isNotBlank() && !lrc.contains("[")) {
             lrc = runCatching {
@@ -432,11 +431,11 @@ class MusicRepository {
      */
     suspend fun resolve(track: MusicTrack): MusicPlaySource? = withContext(Dispatchers.IO) {
         val resolved = qqPlayUrl(track) ?: hiPlayUrl(track)
-        Log.i(TAG, "resolve [${track.title} - ${track.artist}] -> ${resolved?.from}/${resolved?.quality} ${resolved?.url?.take(110)}")
+        Log.i(TAG, "resolve [${track.title} - ${track.artist}] -> ${resolved?.from}/${resolved?.quality}")
         resolved
     }
 
-    private fun qqPlayUrl(track: MusicTrack): MusicPlaySource? {
+    private suspend fun qqPlayUrl(track: MusicTrack): MusicPlaySource? {
         val guid = (0..15).map { ('a'..'z').random() }.joinToString("")
         val detail = qqGet(
             "req_0" to req("music.pf_song_detail_svr", "get_song_detail_yqq", JsonObject().apply {
@@ -447,15 +446,15 @@ class MusicRepository {
                 addProperty("use_new_domain", 1); addProperty("use_ipv6", 1)
             }),
         )
-        val info = detail?.getAsJsonObject("req_0")?.getAsJsonObject("data")?.getAsJsonObject("track_info")
-            ?: return null
+        val info = detail.optObj("req_0").optObj("data").optObj("track_info") ?: return null
         val songMid = info.str("mid").ifBlank { track.mid }
-        val mediaMid = info.getAsJsonObject("file")?.str("media_mid").orEmpty()
+        val mediaMid = info.optObj("file").str("media_mid")
         if (songMid.isBlank()) return null
-        val sip = detail.getAsJsonObject("req_1")?.getAsJsonObject("data")
-            ?.getAsJsonArray("sip")?.mapNotNull { runCatching { it.asString }.getOrNull() }.orEmpty()
+        val sip = detail.optObj("req_1").optObj("data").optArr("sip")
+            ?.map { it.optStr() }?.filter { it.isNotBlank() }.orEmpty()
 
         for ((prefix, quality) in listOf("M800" to "HQ", "M500" to "标准")) {
+            coroutineContext.ensureActive()
             val fileMid = if (prefix == "M800" && mediaMid.isNotBlank()) mediaMid else songMid
             val filename = "$prefix$fileMid$fileMid.mp3"
             val param = JsonObject().apply {
@@ -471,10 +470,10 @@ class MusicRepository {
                 addProperty("bitrate", 0); addProperty("quality", prefix)
             }
             val root = qqGet("req_0" to req("music.vkey.GetVkey", "UrlGetVkey", param))
-            val payload = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
-            val purl = payload?.getAsJsonArray("midurlinfo")?.firstOrNull()?.asJsonObject?.str("purl").orEmpty()
+            val payload = root.optObj("req_0").optObj("data")
+            val purl = payload.optArr("midurlinfo").optObjAt(0).str("purl")
             if (purl.isBlank()) continue
-            val hosts = payload?.getAsJsonArray("sip")?.mapNotNull { runCatching { it.asString }.getOrNull() }
+            val hosts = payload.optArr("sip")?.map { it.optStr() }?.filter { it.isNotBlank() }
                 ?.ifEmpty { sip } ?: sip
             val raw = if (purl.startsWith("http")) purl
             else (hosts.firstOrNull() ?: "https://isure.stream.qqmusic.qq.com/") + purl
@@ -499,71 +498,70 @@ class MusicRepository {
      * 避免 QQ 解析失败时兜底播成一首完全无关的歌；再看歌手是否吻合加分。
      * 同一首歌可能有多个音质/条目，按分数排序后依次尝试取流，首选失败自动换下一条。
      */
-    private fun hiPlayUrl(track: MusicTrack): MusicPlaySource? {
+    private suspend fun hiPlayUrl(track: MusicTrack): MusicPlaySource? {
         val keyword = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
         if (keyword.isBlank()) return null
         val searchText = obj(postForm(
             "https://flac.music.hi.cn/ajax.php?act=search",
             mapOf("platform" to "myhkw", "type" to "kw", "keyword" to keyword, "page" to "1", "size" to "20"),
         )) ?: return null
-        if (searchText.get("code")?.asInt != 0) return null
-        val list = searchText.getAsJsonObject("data")?.getAsJsonArray("list") ?: return null
+        if (searchText.optInt("code", -1) != 0) return null
+        val list = searchText.optObj("data").optArr("list") ?: return null
         val norm = { s: String -> s.lowercase().replace(Regex("[\\s_\\-（）()【】\\[\\]·.，,。！!？?]"), "") }
         val titleNorm = norm(track.title)
         val artistParts = track.artist.split('/', '&', '、', ',').map { norm(it) }.filter { it.isNotBlank() }
         val candidates = mutableListOf<HiCand>()
         list.forEach { el ->
-            runCatching {
-                val o = el.asJsonObject
-                val mediaId = o.str("media_id").ifBlank { o.str("id") }
-                if (mediaId.isBlank()) return@runCatching
-                val name = o.str("name")
-                val artist = o.str("artist")
-                val n = norm(name)
-                val titleScore = when {
-                    n == titleNorm -> 10
-                    titleNorm.isNotBlank() && (n.contains(titleNorm) || titleNorm.contains(n)) -> 4
-                    else -> 0
+            val o = el.objOrNull() ?: return@forEach
+            val mediaId = o.str("media_id").ifBlank { o.str("id") }
+            if (mediaId.isBlank()) return@forEach
+            val name = o.str("name")
+            val artist = o.str("artist")
+            val n = norm(name)
+            val titleScore = when {
+                n == titleNorm -> 10
+                titleNorm.isNotBlank() && (n.contains(titleNorm) || titleNorm.contains(n)) -> 4
+                else -> 0
+            }
+            if (titleScore == 0) return@forEach
+            val artistNorm = norm(artist)
+            val artistScore = when {
+                artistParts.isEmpty() || artistNorm.isBlank() -> 0
+                artistParts.any { it == artistNorm } -> 6
+                artistParts.any { artistNorm.contains(it) || it.contains(artistNorm) } -> 2
+                else -> 0
+            }
+            val minfo = o.optArr("minfo")?.mapNotNull { it.objOrNull() }.orEmpty()
+            if (minfo.isEmpty()) return@forEach
+            val time = o.str("time").ifBlank { "0" }
+            val sign = o.str("sign")
+            // 每条可用音质都作为候选：优先无损，其次 320k/更高码率 mp3
+            minfo.sortedByDescending { m ->
+                val f = m.str("format")
+                val br = m.str("bitrate").toIntOrNull() ?: 0
+                when {
+                    f == "flac" -> 3
+                    br >= 320 -> 2
+                    else -> 1
                 }
-                if (titleScore == 0) return@runCatching
-                val artistNorm = norm(artist)
-                val artistScore = when {
-                    artistParts.isEmpty() || artistNorm.isBlank() -> 0
-                    artistParts.any { it == artistNorm } -> 6
-                    artistParts.any { artistNorm.contains(it) || it.contains(artistNorm) } -> 2
-                    else -> 0
-                }
-                val minfo = o.getAsJsonArray("minfo")?.mapNotNull { runCatching { it.asJsonObject }.getOrNull() }.orEmpty()
-                if (minfo.isEmpty()) return@runCatching
-                val time = o.get("time")?.takeIf { !it.isJsonNull }?.asString ?: "0"
-                val sign = o.str("sign")
-                // 每条可用音质都作为候选：优先无损，其次 320k/更高码率 mp3
-                minfo.sortedByDescending { m ->
-                    val f = m.str("format")
-                    val br = m.str("bitrate").toIntOrNull() ?: 0
-                    when {
-                        f == "flac" -> 3
-                        br >= 320 -> 2
-                        else -> 1
-                    }
-                }.forEach { m ->
-                    candidates += HiCand(
-                        score = titleScore + artistScore,
-                        song = HiSong(
-                            mediaId = mediaId, name = name, artist = artist, time = time, sign = sign,
-                            format = m.str("format").ifBlank { "mp3" },
-                            bitrate = m.str("bitrate"),
-                        ),
-                    )
-                }
+            }.forEach { m ->
+                candidates += HiCand(
+                    score = titleScore + artistScore,
+                    song = HiSong(
+                        mediaId = mediaId, name = name, artist = artist, time = time, sign = sign,
+                        format = m.str("format").ifBlank { "mp3" },
+                        bitrate = m.str("bitrate"),
+                    ),
+                )
             }
         }
         if (candidates.isEmpty()) return null
-        val topScore = candidates.maxOf { it.score }
-        candidates.filter { it.score == topScore }
+        // 按匹配分数降序尝试（同分内保持上面排好的音质优先顺序），高分取流失败时继续试次高分
+        candidates.sortedByDescending { it.score }
             .distinctBy { it.song.mediaId + "|" + it.song.format + "|" + it.song.bitrate }
             .take(6)
             .forEach { cand ->
+                coroutineContext.ensureActive()
                 val song = cand.song
                 val resText = obj(postForm(
                     "https://flac.music.hi.cn/ajax.php?act=getUrl",
@@ -572,8 +570,8 @@ class MusicRepository {
                         "bitrate" to song.bitrate, "time" to song.time, "sign" to song.sign,
                     ),
                 )) ?: return@forEach
-                if (resText.get("code")?.asInt != 0) return@forEach
-                val url = resText.getAsJsonObject("data")?.str("url").orEmpty()
+                if (resText.optInt("code", -1) != 0) return@forEach
+                val url = resText.optObj("data").str("url")
                 if (url.isBlank()) return@forEach
                 val quality = when {
                     song.format == "flac" || url.contains("/M800") || url.contains("F000") -> "无损/HQ"
@@ -598,22 +596,20 @@ class MusicRepository {
             addProperty("request_typet", 10001)
         }
         val root = qqGet("getMvUrl" to req("gosrf.Stream.MvUrlProxy", "GetMvUrls", param))
-        val byVid = runCatching {
-            root?.getAsJsonObject("getMvUrl")?.getAsJsonObject("data")?.getAsJsonObject(vid)
-        }.getOrNull()
-        val mp4 = byVid?.getAsJsonArray("mp4")
+        val byVid = root.optObj("getMvUrl").optObj("data").optObj(vid)
+        val mp4 = byVid.optArr("mp4")
         var url: String? = null
         if (mp4 != null) {
             for (i in mp4.size() - 1 downTo 0) {
-                val item = runCatching { mp4[i].asJsonObject }.getOrNull() ?: continue
-                val freeflow = runCatching { item.getAsJsonArray("freeflow_url") }.getOrNull()
+                val item = mp4.optObjAt(i) ?: continue
+                val freeflow = item.optArr("freeflow_url")
                 if (freeflow != null && freeflow.size() > 0) {
-                    val last = runCatching { freeflow[freeflow.size() - 1].asString }.getOrNull().orEmpty()
+                    val last = freeflow.optStrAt(freeflow.size() - 1)
                     if (last.startsWith("http")) {
                         url = https(last)
                         break
                     }
-                    val host = runCatching { freeflow[0].asString }.getOrNull().orEmpty()
+                    val host = freeflow.optStrAt(0)
                     if (host.startsWith("http") && last.isNotBlank()) {
                         val candidate = host.trimEnd('/') + "/" + last.trimStart('/')
                         if (candidate.startsWith("http")) {
@@ -622,23 +618,22 @@ class MusicRepository {
                         }
                     }
                 }
-                val direct = runCatching { item.get("url")?.asString }.getOrNull().orEmpty()
+                val direct = item.str("url")
                 if (direct.startsWith("http")) {
                     url = https(direct)
                     break
                 }
             }
         }
-        Log.d(TAG, "mvUrl [$vid] -> ${url?.take(120).orEmpty()}")
-        mvUrlCache[vid] = url
+        Log.d(TAG, "mvUrl [$vid] -> ${if (url.isNullOrBlank()) "none" else "ok"}")
+        if (url != null) mvUrlCache[vid] = url
         url
     }
 
     /** 兜底补齐旧版持久化歌曲缺失的 albumMid / singerMid */
     suspend fun trackMids(songId: String): Pair<String, String> = withContext(Dispatchers.IO) {
         val d = trackDetails(listOf(songId))[songId] ?: return@withContext "" to ""
-        val albumMid = runCatching { d.getAsJsonObject("album").str("mid") }.getOrDefault("")
-        albumMid to singerMidOf(d)
+        d.optObj("album").str("mid") to singerMidOf(d)
     }
 
     /**
@@ -657,31 +652,29 @@ class MusicRepository {
             "req_0" to req("music.musichallAlbum.AlbumInfoServer", "GetAlbumDetail", param0),
             "req_1" to req("music.musichallAlbum.AlbumSongList", "GetAlbumSongList", param1),
         ) ?: return@withContext null
-        val d0 = runCatching { root.getAsJsonObject("req_0").getAsJsonObject("data") }.getOrNull()
-            ?: return@withContext null
-        val d1 = runCatching { root.getAsJsonObject("req_1").getAsJsonObject("data") }.getOrNull()
-        val basic = runCatching { d0.getAsJsonObject("basicInfo") }.getOrNull()
-        val singers = runCatching { d0.getAsJsonObject("singer").getAsJsonArray("singerList") }.getOrNull()
-        val singerNames = singers?.mapNotNull { runCatching { it.asJsonObject.str("name") }.getOrNull() }
-            ?.filter { it.isNotBlank() }?.joinToString(" / ").orEmpty()
-        val firstSingerMid = singers?.firstOrNull()
-            ?.let { runCatching { it.asJsonObject.str("mid") }.getOrNull() }.orEmpty()
-        val coverId = basic?.str("pmid").orEmpty().ifBlank { basic?.str("albumMid").orEmpty().ifBlank { albumMid } }
-        val songs = d1?.getAsJsonArray("songList")?.mapNotNull { el ->
-            runCatching { songFromSearch(el.asJsonObject.getAsJsonObject("songInfo")) }.getOrNull()
+        val d0 = root.optObj("req_0").optObj("data") ?: return@withContext null
+        val d1 = root.optObj("req_1").optObj("data")
+        val basic = d0.optObj("basicInfo")
+        val singers = d0.optObj("singer").optArr("singerList")
+        val singerNames = singers?.mapNotNull { it.objOrNull().str("name")?.takeIf { it.isNotBlank() } }
+            ?.joinToString(" / ").orEmpty()
+        val firstSingerMid = singers.optObjAt(0).str("mid")
+        val coverId = basic.str("pmid").ifBlank { basic.str("albumMid").ifBlank { albumMid } }
+        val songs = d1.optArr("songList")?.mapNotNull { el ->
+            songFromSearch(el.objOrNull().optObj("songInfo") ?: return@mapNotNull null)
         }.orEmpty()
         val meta = listOfNotNull(
-            basic?.str("publishDate").orEmpty().takeIf { it.isNotBlank() }?.let { "发行：$it" },
-            basic?.str("genre").orEmpty().takeIf { it.isNotBlank() }?.let { "流派：$it" },
+            basic.str("publishDate").takeIf { it.isNotBlank() }?.let { "发行：$it" },
+            basic.str("genre").takeIf { it.isNotBlank() }?.let { "流派：$it" },
         )
         val page = MusicCatalogPage(
             mid = albumMid,
-            title = basic?.str("albumName").orEmpty().ifBlank { "专辑详情" },
+            title = basic.str("albumName").ifBlank { "专辑详情" },
             subtitle = singerNames,
             coverUrl = "https://y.gtimg.cn/music/photo_new/T002R300x300M000$coverId.jpg",
             meta = meta,
-            desc = basic?.str("desc").orEmpty().trim(),
-            songSum = d1?.get("totalNum")?.takeIf { !it.isJsonNull }?.asInt?.takeIf { it > 0 } ?: songs.size,
+            desc = basic.str("desc").trim(),
+            songSum = d1.optInt("totalNum").takeIf { it > 0 } ?: songs.size,
             songs = songs,
             singerMid = firstSingerMid,
             actionText = "播放全部",
@@ -712,27 +705,26 @@ class MusicRepository {
             "req_0" to req("music.musichallSinger.SingerInfoInter", "GetSingerDetail", param0),
             "req_1" to req("musichall.song_list_server", "GetSingerSongList", param1),
         ) ?: return@withContext null
-        val d0 = runCatching { root.getAsJsonObject("req_0").getAsJsonObject("data") }.getOrNull()
-            ?: return@withContext null
-        val d1 = runCatching { root.getAsJsonObject("req_1").getAsJsonObject("data") }.getOrNull()
-        val singer = runCatching { d0.getAsJsonArray("singer_list").firstOrNull()?.asJsonObject }.getOrNull()
-        val basic = runCatching { singer?.getAsJsonObject("basic_info") }.getOrNull()
-        val ex = runCatching { singer?.getAsJsonObject("ex_info") }.getOrNull()
-        val picMid = basic?.str("singer_pmid").orEmpty()
-            .ifBlank { basic?.str("singer_mid").orEmpty().ifBlank { singerMid } }
-        val pic = singer?.getAsJsonObject("pic")?.str("pic").orEmpty()
+        val d0 = root.optObj("req_0").optObj("data") ?: return@withContext null
+        val d1 = root.optObj("req_1").optObj("data")
+        val singer = d0.optArr("singer_list").optObjAt(0)
+        val basic = singer.optObj("basic_info")
+        val ex = singer.optObj("ex_info")
+        val picMid = basic.str("singer_pmid")
+            .ifBlank { basic.str("singer_mid").ifBlank { singerMid } }
+        val pic = singer.optObj("pic").str("pic")
         val coverUrl = pic.ifBlank { "https://y.gtimg.cn/music/photo_new/T001R300x300M000$picMid.jpg" }
-        val songs = d1?.getAsJsonArray("songList")?.mapNotNull { el ->
-            runCatching { songFromSearch(el.asJsonObject.getAsJsonObject("songInfo")) }.getOrNull()
+        val songs = d1.optArr("songList")?.mapNotNull { el ->
+            songFromSearch(el.objOrNull().optObj("songInfo") ?: return@mapNotNull null)
         }.orEmpty()
-        val songSum = d1?.get("totalNum")?.takeIf { !it.isJsonNull }?.asInt?.takeIf { it > 0 } ?: songs.size
+        val songSum = d1.optInt("totalNum").takeIf { it > 0 } ?: songs.size
         val page = MusicCatalogPage(
             mid = singerMid,
-            title = basic?.str("name").orEmpty().ifBlank { "歌手详情" },
+            title = basic.str("name").ifBlank { "歌手详情" },
             subtitle = if (songSum > 0) "歌曲：$songSum 首" else "",
             coverUrl = coverUrl,
             meta = emptyList(),
-            desc = singer?.str("wiki").orEmpty().ifBlank { ex?.str("desc").orEmpty() }.trim(),
+            desc = singer.str("wiki").ifBlank { ex.str("desc") }.trim(),
             songSum = songSum,
             songs = songs,
             singerMid = singerMid,
@@ -754,37 +746,31 @@ class MusicRepository {
             addProperty("Size", limit)
         }
         val root = qqGet("req_0" to req("music.playlist.PlaylistSquare", "GetRecommendFeed", param))
-        val list = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
-            ?.getAsJsonArray("List") ?: return@withContext emptyList()
+        val list = root.optObj("req_0").optObj("data").optArr("List")
+            ?: return@withContext emptyList()
         list.mapNotNull { el ->
-            runCatching {
-                val basic = el.asJsonObject.getAsJsonObject("Playlist")?.getAsJsonObject("basic")
-                    ?: return@runCatching null
-                val tid = basic.get("tid")?.takeIf { !it.isJsonNull }?.asString.orEmpty().trim()
-                val title = basic.str("title").trim()
-                if (tid.isBlank() || title.isBlank()) return@runCatching null
-                val cover = basic.getAsJsonObject("cover")?.let { c ->
-                    listOf("medium_url", "small_url", "big_url")
-                        .map { c.str(it) }.firstOrNull { it.isNotBlank() }
-                }.orEmpty()
-                val tags = basic.getAsJsonArray("v_tag")?.mapNotNull { t ->
-                    runCatching { t.asJsonObject.str("name") }.getOrNull()?.takeIf { it.isNotBlank() }
-                }.orEmpty()
-                MusicPlaylist(
-                    id = tid,
-                    title = title,
-                    coverUrl = https(cover),
-                    creator = basic.getAsJsonObject("creator")?.str("nick").orEmpty(),
-                    desc = basic.str("desc").trim(),
-                    songCount = basic.get("song_cnt")?.takeIf { !it.isJsonNull }?.let {
-                        runCatching { it.asInt }.getOrDefault(0)
-                    } ?: 0,
-                    playCount = basic.get("play_cnt")?.takeIf { !it.isJsonNull }?.let {
-                        runCatching { it.asLong }.getOrDefault(0L)
-                    } ?: 0L,
-                    tags = tags,
-                )
-            }.getOrNull()
+            val basic = el.objOrNull().optObj("Playlist").optObj("basic")
+                ?: return@mapNotNull null
+            val tid = basic.str("tid").trim()
+            val title = basic.str("title").trim()
+            if (tid.isBlank() || title.isBlank()) return@mapNotNull null
+            val cover = basic.optObj("cover").let { c ->
+                listOf("medium_url", "small_url", "big_url")
+                    .map { c.str(it) }.firstOrNull { it.isNotBlank() }
+            }.orEmpty()
+            val tags = basic.optArr("v_tag")?.mapNotNull { t ->
+                t.objOrNull().str("name")?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+            MusicPlaylist(
+                id = tid,
+                title = title,
+                coverUrl = https(cover),
+                creator = basic.optObj("creator").str("nick"),
+                desc = basic.str("desc").trim(),
+                songCount = basic.optInt("song_cnt"),
+                playCount = basic.optLong("play_cnt"),
+                tags = tags,
+            )
         }
     }
 
@@ -798,29 +784,25 @@ class MusicRepository {
             addProperty("order", 0); addProperty("start", 0); addProperty("size", limit)
         }
         val root = qqGet("req_0" to req("MvService.MvInfoProServer", "GetAllocMvInfo", param))
-        val list = root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
-            ?.getAsJsonArray("list") ?: return@withContext emptyList()
+        val list = root.optObj("req_0").optObj("data").optArr("list")
+            ?: return@withContext emptyList()
         list.mapNotNull { el ->
-            runCatching {
-                val o = el.asJsonObject
-                val vid = o.str("vid").trim()
-                val title = o.str("title").trim()
-                if (vid.isBlank() || title.isBlank()) return@runCatching null
-                val artists = o.getAsJsonArray("singers")?.mapNotNull { s ->
-                    runCatching { s.asJsonObject.str("name").trim() }.getOrNull()?.takeIf { it.isNotBlank() }
-                }.orEmpty()
-                val cover = https(o.str("picurl").trim())
-                    .ifBlank { "https://y.gtimg.cn/music/photo_new/T015R640x360M000$vid.jpg" }
-                MusicMv(
-                    vid = vid,
-                    title = title,
-                    artist = artists.joinToString("/").ifBlank { o.str("singername") },
-                    coverUrl = cover,
-                    playCount = o.get("playcnt")?.takeIf { !it.isJsonNull }?.let {
-                        runCatching { it.asLong }.getOrDefault(0L)
-                    } ?: 0L,
-                )
-            }.getOrNull()
+            val o = el.objOrNull() ?: return@mapNotNull null
+            val vid = o.str("vid").trim()
+            val title = o.str("title").trim()
+            if (vid.isBlank() || title.isBlank()) return@mapNotNull null
+            val artists = o.optArr("singers")?.mapNotNull { s ->
+                s.objOrNull().str("name")?.trim()?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+            val cover = https(o.str("picurl").trim())
+                .ifBlank { "https://y.gtimg.cn/music/photo_new/T015R640x360M000$vid.jpg" }
+            MusicMv(
+                vid = vid,
+                title = title,
+                artist = artists.joinToString("/").ifBlank { o.str("singername") },
+                coverUrl = cover,
+                playCount = o.optLong("playcnt"),
+            )
         }
     }
 
@@ -846,23 +828,17 @@ class MusicRepository {
             addProperty("onlysonglist", false)
         }
         val root = qqGet("req_0" to req("music.srfDissInfo.DissInfo", "CgiGetDiss", param))
-        val data = runCatching {
-            root?.getAsJsonObject("req_0")?.getAsJsonObject("data")
-        }.getOrNull() ?: return@withContext null
-        val info = runCatching { data.getAsJsonObject("dirinfo") }.getOrNull()
-        val songs = data.getAsJsonArray("songlist")?.mapNotNull { el ->
-            runCatching { songFromSearch(el.asJsonObject) }.getOrNull()
+        val data = root.optObj("req_0").optObj("data") ?: return@withContext null
+        val info = data.optObj("dirinfo")
+        val songs = data.optArr("songlist")?.mapNotNull { el ->
+            el.objOrNull()?.let(::songFromSearch)
         }.orEmpty()
-        val cover = info?.str("picurl").orEmpty()
-        val creator = info?.str("host_nick").orEmpty().ifBlank { fallbackCreator }
+        val cover = info.str("picurl")
+        val creator = info.str("host_nick").ifBlank { fallbackCreator }
         val meta = buildList {
-            val total = info?.get("songnum")?.takeIf { !it.isJsonNull }?.let {
-                runCatching { it.asInt }.getOrDefault(0)
-            } ?: songs.size
+            val total = info.optInt("songnum", songs.size)
             if (total > 0) add("歌曲：$total 首")
-            val listenNum = info?.get("listennum")?.takeIf { !it.isJsonNull }?.let {
-                runCatching { it.asLong }.getOrDefault(0L)
-            } ?: 0L
+            val listenNum = info.optLong("listennum")
             if (listenNum > 0) {
                 val text = when {
                     listenNum >= 100_000_000 -> String.format("%.1f亿", listenNum / 100_000_000f)
@@ -874,11 +850,11 @@ class MusicRepository {
         }
         val page = MusicCatalogPage(
             mid = songlistId,
-            title = info?.str("title").orEmpty().ifBlank { fallbackTitle }.ifBlank { "歌单详情" },
+            title = info.str("title").ifBlank { fallbackTitle }.ifBlank { "歌单详情" },
             subtitle = creator,
             coverUrl = https(cover),
             meta = meta,
-            desc = info?.str("desc").orEmpty().trim(),
+            desc = info.str("desc").trim(),
             songSum = songs.size,
             songs = songs,
             actionText = "播放全部",
@@ -895,7 +871,23 @@ class MusicRepository {
     }
 }
 
-private fun JsonObject.str(key: String): String {
-    val v = get(key) ?: return ""
-    return if (v.isJsonNull) "" else runCatching { v.asString }.getOrDefault("")
-}
+/** 安全 JSON 访问：字段缺失、null 或类型不符时返回默认值，不让单个坏字段毁掉整页/整榜 */
+private fun JsonElement?.objOrNull(): JsonObject? = this?.takeIf { it.isJsonObject }?.asJsonObject
+private fun JsonElement?.arrOrNull(): JsonArray? = this?.takeIf { it.isJsonArray }?.asJsonArray
+private fun JsonElement?.optStr(): String = this?.takeIf { !it.isJsonNull }
+    ?.let { runCatching { it.asString }.getOrNull() }.orEmpty()
+private fun JsonElement?.optInt(fallback: Int = 0): Int = this?.takeIf { !it.isJsonNull }
+    ?.let { runCatching { it.asInt }.getOrNull() } ?: fallback
+private fun JsonElement?.optLong(fallback: Long = 0L): Long = this?.takeIf { !it.isJsonNull }
+    ?.let { runCatching { it.asLong }.getOrNull() } ?: fallback
+
+private fun JsonObject?.optObj(key: String): JsonObject? = this?.get(key).objOrNull()
+private fun JsonObject?.optArr(key: String): JsonArray? = this?.get(key).arrOrNull()
+private fun JsonObject?.optInt(key: String, fallback: Int = 0): Int = this?.get(key).optInt(fallback)
+private fun JsonObject?.optLong(key: String, fallback: Long = 0L): Long = this?.get(key).optLong(fallback)
+private fun JsonArray?.optObjAt(index: Int): JsonObject? =
+    this?.takeIf { index in 0 until it.size() }?.get(index).objOrNull()
+private fun JsonArray?.optStrAt(index: Int): String =
+    this?.takeIf { index in 0 until it.size() }?.get(index).optStr().orEmpty()
+
+private fun JsonObject?.str(key: String): String = this?.get(key).optStr().orEmpty()
