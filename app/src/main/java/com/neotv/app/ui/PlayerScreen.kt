@@ -31,12 +31,16 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -44,9 +48,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +87,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.neotv.app.R
 import com.neotv.app.focus.FocusBoundaryState
+import com.neotv.app.model.Episode
 import com.neotv.app.model.MediaItem
 import com.neotv.app.player.PlayerListener
 import com.neotv.app.player.PlayerManager
@@ -88,8 +95,15 @@ import com.neotv.app.theme.Accent
 import com.neotv.app.theme.AccentEnd
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.Surface
+import com.neotv.app.theme.SurfaceLight
 import com.neotv.app.theme.TvFocus
 import kotlinx.coroutines.delay
+
+/** 播放中可切换的一条线路：源名 + 对应剧集地址 */
+data class PlayerLine(val label: String, val episode: Episode)
+
+/** 播放器内的浮层面板：线路与睡眠定时共用同一套打开/返回/焦点归位机制 */
+private enum class PlayerPanel { Line, Sleep }
 
 /**
  * TV 播放器（极光TV 风格）：
@@ -116,6 +130,10 @@ fun PlayerScreen(
     liveChannels: List<MediaItem> = emptyList(),
     /** 直播模式换台回调：用于记住上次观看的频道 */
     onLiveChannelChanged: (MediaItem) -> Unit = {},
+    /** 点播当前剧集在各播放源下的可用线路（播放中按菜单键或「线路」按钮切换） */
+    switchLines: List<PlayerLine> = emptyList(),
+    /** 线路切换回调：通知外层同步更新当前剧集与进度 key */
+    onLineChanged: (Episode) -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -181,6 +199,136 @@ fun PlayerScreen(
         controlsVisible = true
         interactionTick++
     }
+
+    // ---- 播放中浮层：线路 / 睡眠定时共用同一套打开、返回与焦点归位逻辑 ----
+    val lineColumns = 3
+    var activePanel by remember { mutableStateOf<PlayerPanel?>(null) }
+    var panelJustClosed by remember { mutableStateOf(false) }
+    /** 打开浮层前主控制区最后获焦的控件，关闭时把焦点原样还回去 */
+    var focusBeforePanel by remember { mutableStateOf<FocusRequester?>(null) }
+    /** 关闭浮层、把焦点还回去期间锁定记录，避免面板消失瞬间系统焦点落到进度条把记录覆盖 */
+    var restoringPanelFocus by remember { mutableStateOf(false) }
+    val lineButtonRequester = remember { FocusRequester() }
+    val speedButtonRequester = remember { FocusRequester() }
+    val sleepButtonRequester = remember { FocusRequester() }
+    val progressRequester = remember { FocusRequester() }
+    val rewindRequester = remember { FocusRequester() }
+    val forwardRequester = remember { FocusRequester() }
+    // 用 State 对象供 DisposableEffect 的 error 回调读取最新值，不取组合快照
+    val activeLineUrlState = remember(item.id) { mutableStateOf(item.sourceUrl) }
+    val switchLinesState = remember { mutableStateOf(switchLines) }
+    switchLinesState.value = switchLines
+    /** 自动切源已试过的线路地址：每条只自动试一次，全部失败才停在错误页 */
+    val triedAutoLines = remember(item.id) { mutableSetOf<String>() }
+    var lineToast by remember { mutableStateOf<String?>(null) }
+    val lineListRequester = remember { FocusRequester() }
+    val linePanelListState = rememberLazyListState()
+    val currentLineIndex = switchLines.indexOfFirst { it.episode.url == activeLineUrlState.value }
+        .let { if (it >= 0) it else 0 }
+    val currentLineRow = currentLineIndex / lineColumns
+
+    // ---- 睡眠定时：聚焦「定时」胶囊按 OK 打开选项弹窗，到时自动暂停 ----
+    val sleepOptions = listOf(0, 15, 30, 45, 60, 90)
+    var sleepMinutes by remember(item.id) { mutableIntStateOf(0) }
+    val currentSleepIndex = sleepOptions.indexOf(sleepMinutes).let { if (it >= 0) it else 0 }
+    val sleepListRequester = remember { FocusRequester() }
+
+    fun rememberControlFocus(requester: FocusRequester) {
+        if (activePanel == null && !restoringPanelFocus) focusBeforePanel = requester
+    }
+
+    fun closePanel() {
+        if (activePanel == null) return
+        panelJustClosed = true
+        restoringPanelFocus = true
+        activePanel = null
+        controlsVisible = true
+        interactionTick++
+    }
+
+    fun openPanel(panel: PlayerPanel) {
+        if (panel == PlayerPanel.Line && switchLines.size <= 1) return
+        panelJustClosed = false
+        restoringPanelFocus = false
+        activePanel = panel
+        controlsVisible = true
+        interactionTick++
+    }
+
+    fun applySleepTimer(minutes: Int) {
+        sleepMinutes = minutes
+        restoringPanelFocus = true
+        closePanel()
+        lineToast = if (minutes == 0) "已关闭睡眠定时" else "睡眠定时：${minutes} 分钟后自动暂停"
+        interactionTick++
+        runCatching { (focusBeforePanel ?: sleepButtonRequester).requestFocus() }
+        restoringPanelFocus = false
+    }
+
+    /** 切到指定线路并保留进度；auto=true 用于播放失败自动切源，不抢焦点、不关弹窗 */
+    fun applyLine(line: PlayerLine, auto: Boolean = false) {
+        val pos = playerManager.currentPositionMs
+        activeLineUrlState.value = line.episode.url
+        error = null
+        buffering = true
+        controlsVisible = true
+        playerManager.play(line.episode.url, pos)
+        onLineChanged(line.episode)
+        val sourceName = line.label.substringBefore(" · ")
+        if (auto) {
+            lineToast = "播放失败，自动切换至 $sourceName"
+            interactionTick++
+        } else {
+            restoringPanelFocus = true
+            closePanel()
+            lineToast = "已切换线路 · ${line.label}"
+            interactionTick++
+            runCatching { (focusBeforePanel ?: playPauseRequester).requestFocus() }
+            restoringPanelFocus = false
+        }
+    }
+
+    fun selectLine(line: PlayerLine) = applyLine(line, auto = false)
+    fun openLinePanel() = openPanel(PlayerPanel.Line)
+
+    /** 失败自动切源：从当前线路往后找第一条没试过的线路，全部试完返回 null */
+    fun nextAutoLine(currentUrl: String): PlayerLine? {
+        val lines = switchLinesState.value
+        if (lines.size <= 1) return null
+        val curIdx = lines.indexOfFirst { it.episode.url == currentUrl }.let { if (it >= 0) it else 0 }
+        return (1..lines.lastIndex).map { lines[(curIdx + it) % lines.size] }
+            .firstOrNull { it.episode.url !in triedAutoLines && it.episode.url != currentUrl }
+    }
+
+    LaunchedEffect(lineToast) {
+        if (lineToast == null) return@LaunchedEffect
+        delay(2600)
+        lineToast = null
+    }
+    LaunchedEffect(activePanel) {
+        when (activePanel) {
+            PlayerPanel.Line -> {
+                withFrameNanos { }
+                if (currentLineRow > 1) {
+                    runCatching { linePanelListState.animateScrollToItem(currentLineRow - 1) }
+                }
+                delay(80)
+                runCatching { lineListRequester.requestFocus() }
+            }
+            PlayerPanel.Sleep -> {
+                withFrameNanos { }
+                delay(80)
+                runCatching { sleepListRequester.requestFocus() }
+            }
+            null -> if (panelJustClosed) {
+                panelJustClosed = false
+                // 等弹窗从组合中移除，再把焦点交回弹窗出现前的控件，避免落到进度条上
+                withFrameNanos { }
+                runCatching { (focusBeforePanel ?: playPauseRequester).requestFocus() }
+                restoringPanelFocus = false
+            }
+        }
+    }
     // 续播提示：只有确实带进度进入时才出现；5 秒后或焦点离开「从头开始」立即销毁
     var resumeHintVisible by remember { mutableStateOf(startPositionMs > 0L) }
     var restartHasFocus by remember { mutableStateOf(false) }
@@ -206,7 +354,11 @@ fun PlayerScreen(
         val raw = playerManager.addListener(object : PlayerListener {
             override fun onPlayStateChanged(isPlaying: Boolean) {
                 playing = isPlaying
-                if (isPlaying) playbackStarted = true
+                if (isPlaying) {
+                    playbackStarted = true
+                    // 成功起播后重置自动切源记录，后续偶发断流仍可再自动轮转一轮
+                    triedAutoLines.clear()
+                }
             }
 
             override fun onBufferingChanged(bufferingNow: Boolean) {
@@ -226,8 +378,16 @@ fun PlayerScreen(
                         buffering = false
                     }
                 } else {
-                    error = message
-                    buffering = false
+                    // 点播失败：按线路顺序自动切下一条，每条只试一次，全失败才显示错误页
+                    val currentUrl = activeLineUrlState.value
+                    val next = nextAutoLine(currentUrl)
+                    if (next != null) {
+                        triedAutoLines.add(currentUrl)
+                        applyLine(next, auto = true)
+                    } else {
+                        error = message
+                        buffering = false
+                    }
                 }
             }
         })
@@ -289,15 +449,17 @@ fun PlayerScreen(
     }
 
     // 播放中 4.5s 无操作自动隐藏控制层；暂停 / 缓冲 / 出错时不隐藏
-    LaunchedEffect(controlsVisible, playing, buffering, error, interactionTick) {
-        if (!liveMode && controlsVisible && playing && !buffering && error == null) {
+    LaunchedEffect(controlsVisible, playing, buffering, error, activePanel, interactionTick) {
+        if (!liveMode && controlsVisible && activePanel == null && playing && !buffering && error == null) {
             delay(4500)
             controlsVisible = false
         }
     }
 
-    // 点播：控制层显示时按返回键先隐藏控制层，再按一次才退出；直播：返回键直接退出
-    BackHandler {
+    // 浮层打开时返回键只关面板；否则点播先隐藏控制层、再按一次退出，直播直接退出。
+    // 两个 BackHandler 的 enabled 互斥，避免后注册的通用 BackHandler 抢先消费返回键。
+    BackHandler(enabled = activePanel != null) { closePanel() }
+    BackHandler(enabled = activePanel == null) {
         if (liveMode) onBack()
         else if (error == null && controlsVisible) controlsVisible = false
         else onBack()
@@ -319,6 +481,11 @@ fun PlayerScreen(
                 if (liveMode) Modifier.focusRequester(liveRootRequester).focusable() else Modifier
             )
             .onPreviewKeyEvent { event ->
+                // 面板打开时在父级预览阶段直接拦截返回键，避免焦点落在面板项上被子节点消费
+                if (activePanel != null && event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                    if (event.type == KeyEventType.KeyDown) closePanel()
+                    return@onPreviewKeyEvent true
+                }
                 if (liveMode) {
                     if (event.type == KeyEventType.KeyDown) {
                         val native = event.nativeKeyEvent
@@ -389,7 +556,9 @@ fun PlayerScreen(
                             android.view.KeyEvent.KEYCODE_NUMPAD_ENTER,
                             android.view.KeyEvent.KEYCODE_MENU,
                             -> {
-                                poke()
+                                if (native.keyCode == android.view.KeyEvent.KEYCODE_MENU &&
+                                    switchLines.size > 1
+                                ) openLinePanel() else poke()
                                 true
                             }
                             android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -408,11 +577,22 @@ fun PlayerScreen(
                             else -> false
                         }
                     } else {
-                        // 显示态：任意按键刷新自动隐藏计时，按键交给焦点系统处理
-                        if (native.keyCode != android.view.KeyEvent.KEYCODE_BACK) {
-                            interactionTick++
+                        // 显示态：浮层打开时菜单键关闭面板，其余按键交给面板焦点系统
+                        if (activePanel != null) {
+                            if (native.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+                                closePanel()
+                                true
+                            } else false
+                        } else if (native.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+                            openLinePanel()
+                            true
+                        } else {
+                            // 任意按键刷新自动隐藏计时，按键交给焦点系统处理
+                            if (native.keyCode != android.view.KeyEvent.KEYCODE_BACK) {
+                                interactionTick++
+                            }
+                            false
                         }
-                        false
                     }
                 } else false
                 }
@@ -636,7 +816,10 @@ fun PlayerScreen(
                                 isFocusTarget = false,
                                 leftBoundary = true, rightBoundary = true,
                                 upBoundary = true, downBoundary = false,
-                                onFocused = { restartHasFocus = true },
+                                onFocused = {
+                                    restartHasFocus = true
+                                    rememberControlFocus(restartRequester)
+                                },
                                 onLostFocus = {
                                     restartHasFocus = false
                                     resumeHintVisible = false
@@ -675,6 +858,8 @@ fun PlayerScreen(
                         onSeekBy = { delta -> seekWithHint(delta) },
                         onTogglePlay = { playerManager.togglePlayPause() },
                         onPlaybackProgress = { if (!playbackStarted) playbackStarted = true },
+                        progressRequester = progressRequester,
+                        onProgressFocused = { rememberControlFocus(progressRequester) },
                     )
                     Spacer(Modifier.height(14.dp))
                     Box(Modifier.fillMaxWidth()) {
@@ -688,6 +873,8 @@ fun PlayerScreen(
                                 onClick = { seekWithHint(-10_000L) },
                                 size = 44.dp,
                                 leftBoundary = true,
+                                requester = rewindRequester,
+                                onFocused = { rememberControlFocus(rewindRequester) },
                             ) { active ->
                                 SeekIcon(forward = false, active = active)
                             }
@@ -695,6 +882,7 @@ fun PlayerScreen(
                                 onClick = { playerManager.togglePlayPause() },
                                 size = 54.dp,
                                 requester = playPauseRequester,
+                                onFocused = { rememberControlFocus(playPauseRequester) },
                             ) { _ ->
                                 Icon(
                                     painter = painterResource(
@@ -710,34 +898,83 @@ fun PlayerScreen(
                                 onClick = { seekWithHint(10_000L) },
                                 size = 44.dp,
                                 leftBoundary = false,
+                                requester = forwardRequester,
+                                onFocused = { rememberControlFocus(forwardRequester) },
                             ) { active ->
                                 SeekIcon(forward = true, active = active)
                             }
                         }
-                        // 倍速胶囊放到这一行的最右侧边缘
-                        FocusableItem(
-                            isFocusTarget = false,
-                            leftBoundary = false, rightBoundary = true,
-                            upBoundary = false, downBoundary = true,
-                            onFocused = {},
-                            onClick = { cycleSpeed(1) },
-                            shape = NovaDimens.ShapeControl,
-                            backgroundColor = Color.White.copy(alpha = 0.15f),
-                            focusedBackgroundColor = Accent,
-                            focusColor = Color.White,
-                            focusBorderEnabled = false,
-                            focusScale = TvFocus.SCALE_CARD,
-                            modifier = Modifier.align(Alignment.CenterEnd).height(32.dp),
+                        // 线路 + 倍速 + 睡眠定时胶囊放到这一行的最右侧边缘
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                Modifier.fillMaxHeight().padding(horizontal = 12.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "${speeds[speedIndex]}x",
-                                    color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                                )
+                            if (switchLines.size > 1) {
+                                FocusableItem(
+                                    isFocusTarget = false,
+                                    leftBoundary = false, rightBoundary = false,
+                                    upBoundary = false, downBoundary = true,
+                                    onFocused = { rememberControlFocus(lineButtonRequester) },
+                                    onClick = { openLinePanel() },
+                                    requester = lineButtonRequester,
+                                    shape = NovaDimens.ShapeControl,
+                                    backgroundColor = Color.White.copy(alpha = 0.15f),
+                                    focusedBackgroundColor = Accent,
+                                    focusColor = Color.White,
+                                    focusBorderEnabled = false,
+                                    focusScale = TvFocus.SCALE_CARD,
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "线路 ${currentLineIndex + 1}/${switchLines.size}",
+                                            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
                             }
+                            FocusableItem(
+                                isFocusTarget = false,
+                                leftBoundary = false, rightBoundary = false,
+                                upBoundary = false, downBoundary = true,
+                                onFocused = { rememberControlFocus(speedButtonRequester) },
+                                onClick = { cycleSpeed(1) },
+                                requester = speedButtonRequester,
+                                shape = NovaDimens.ShapeControl,
+                                backgroundColor = Color.White.copy(alpha = 0.15f),
+                                focusedBackgroundColor = Accent,
+                                focusColor = Color.White,
+                                focusBorderEnabled = false,
+                                focusScale = TvFocus.SCALE_CARD,
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Box(
+                                    Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "${speeds[speedIndex]}x",
+                                        color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            SleepTimerButton(
+                                minutes = sleepMinutes,
+                                requester = sleepButtonRequester,
+                                onFocused = { rememberControlFocus(sleepButtonRequester) },
+                                onClick = { openPanel(PlayerPanel.Sleep) },
+                                onExpired = {
+                                    sleepMinutes = 0
+                                    playerManager.pause()
+                                    controlsVisible = true
+                                    poke()
+                                    lineToast = "睡眠定时已到，已暂停播放"
+                                },
+                            )
                         }
                     }
                 }
@@ -801,15 +1038,313 @@ fun PlayerScreen(
                     text = "重新加载",
                     autoFocus = true,
                     onClick = {
+                        triedAutoLines.clear()
                         error = null
                         buffering = true
                         controlsVisible = true
                         playerManager.retry()
                     },
                 )
+                if (switchLines.size > 1) {
+                    Spacer(Modifier.height(14.dp))
+                    RetryButton(
+                        text = "换一条线路",
+                        autoFocus = false,
+                        onClick = { openLinePanel() },
+                    )
+                }
                 Spacer(Modifier.height(14.dp))
                 Text("按返回键退出播放", color = Color.White.copy(alpha = 0.45f), fontSize = 12.5.sp)
             }
+        }
+
+        // 播放中换线路浮层：透明面板 + 三列单行紧凑卡片（序号 / 线路名 / 当前线路标签）
+        if (activePanel == PlayerPanel.Line && switchLines.size > 1) {
+            val lineRows = remember(switchLines, lineColumns) { switchLines.chunked(lineColumns) }
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .pointerInput(Unit) {},
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(modifier = Modifier.width(760.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.width(4.dp).height(16.dp)
+                                .clip(NovaDimens.ShapeBadge).background(Accent),
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text("切换线路", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "共 ${switchLines.size} 条 · 菜单 / 返回关闭",
+                            color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    LazyColumn(
+                        state = linePanelListState,
+                        modifier = Modifier.heightIn(max = 460.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        itemsIndexed(lineRows, key = { rowIdx, _ -> rowIdx }) { rowIdx, row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEachIndexed { colIdx, line ->
+                                    val index = rowIdx * lineColumns + colIdx
+                                    val isCurrent = index == currentLineIndex
+                                    val sep = line.label.indexOf(" · ")
+                                    val lineName = if (sep >= 0) line.label.substring(0, sep) else line.label
+                                    FocusableItem(
+                                        isFocusTarget = isCurrent,
+                                        leftBoundary = colIdx == 0,
+                                        rightBoundary = colIdx == row.lastIndex,
+                                        upBoundary = rowIdx == 0,
+                                        downBoundary = rowIdx == lineRows.lastIndex,
+                                        onFocused = {},
+                                        onClick = { selectLine(line) },
+                                        requester = if (isCurrent) lineListRequester else null,
+                                        shape = NovaDimens.ShapeControl,
+                                        backgroundColor = if (isCurrent) {
+                                            Accent.copy(alpha = 0.22f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.10f)
+                                        },
+                                        focusedBackgroundColor = Accent,
+                                        focusColor = Color.White,
+                                        focusBorderEnabled = false,
+                                        focusScale = 1f,
+                                        modifier = Modifier.width(230.dp).height(48.dp),
+                                    ) { active ->
+                                        Row(
+                                            Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "%02d".format(index + 1),
+                                                color = if (active) Color.White.copy(alpha = 0.9f)
+                                                else if (isCurrent) Accent
+                                                else Color.White.copy(alpha = 0.5f),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = lineName,
+                                                color = if (active) Color.White
+                                                else Color.White.copy(alpha = 0.92f),
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (isCurrent) {
+                                                Spacer(Modifier.width(6.dp))
+                                                Box(
+                                                    Modifier.clip(NovaDimens.ShapeBadge)
+                                                        .background(
+                                                            if (active) Color.White.copy(alpha = 0.22f)
+                                                            else Accent.copy(alpha = 0.24f),
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(
+                                                        "当前线路",
+                                                        color = if (active) Color.White else Accent,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 睡眠定时浮层：与线路弹窗同款透明遮罩 + 三列单行紧凑卡片
+        if (activePanel == PlayerPanel.Sleep) {
+            val sleepRows = remember(sleepOptions) { sleepOptions.chunked(lineColumns) }
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .pointerInput(Unit) {},
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(modifier = Modifier.width(760.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.width(4.dp).height(16.dp)
+                                .clip(NovaDimens.ShapeBadge).background(Accent),
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text("睡眠定时", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "共 ${sleepOptions.size} 项 · 菜单 / 返回关闭",
+                            color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        sleepRows.forEachIndexed { rowIdx, row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEachIndexed { colIdx, minutes ->
+                                    val index = rowIdx * lineColumns + colIdx
+                                    val isSelected = index == currentSleepIndex
+                                    val label = if (minutes == 0) "关闭定时" else "$minutes 分钟"
+                                    FocusableItem(
+                                        isFocusTarget = isSelected,
+                                        leftBoundary = colIdx == 0,
+                                        rightBoundary = colIdx == row.lastIndex,
+                                        upBoundary = rowIdx == 0,
+                                        downBoundary = rowIdx == sleepRows.lastIndex,
+                                        onFocused = {},
+                                        onClick = { applySleepTimer(minutes) },
+                                        requester = if (isSelected) sleepListRequester else null,
+                                        shape = NovaDimens.ShapeControl,
+                                        backgroundColor = if (isSelected) {
+                                            Accent.copy(alpha = 0.22f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.10f)
+                                        },
+                                        focusedBackgroundColor = Accent,
+                                        focusColor = Color.White,
+                                        focusBorderEnabled = false,
+                                        focusScale = 1f,
+                                        modifier = Modifier.width(230.dp).height(48.dp),
+                                    ) { active ->
+                                        Row(
+                                            Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "%02d".format(index + 1),
+                                                color = if (active) Color.White.copy(alpha = 0.9f)
+                                                else if (isSelected) Accent
+                                                else Color.White.copy(alpha = 0.5f),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = label,
+                                                color = if (active) Color.White
+                                                else Color.White.copy(alpha = 0.92f),
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (isSelected) {
+                                                Spacer(Modifier.width(6.dp))
+                                                Box(
+                                                    Modifier.clip(NovaDimens.ShapeBadge)
+                                                        .background(
+                                                            if (active) Color.White.copy(alpha = 0.22f)
+                                                            else Accent.copy(alpha = 0.24f),
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(
+                                                        "当前设置",
+                                                        color = if (active) Color.White else Accent,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 线路切换轻提示
+        if (lineToast != null) {
+            Box(
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp)
+                    .clip(NovaDimens.ShapeControl)
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Text(lineToast.orEmpty(), color = Color.White, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+/**
+ * 睡眠定时图标胶囊：倒计时状态隔离在此组件内，到点回调 onExpired 暂停播放。
+ * 纯图标无文字；仅图标颜色随状态变化：定时开启着强调色，关闭时为默认白色；按钮背景与其他胶囊一致，获焦时金底白图标。
+ */
+@Composable
+private fun SleepTimerButton(
+    minutes: Int,
+    requester: FocusRequester,
+    onFocused: () -> Unit,
+    onClick: () -> Unit,
+    onExpired: () -> Unit,
+) {
+    var remainingSeconds by remember(minutes) { mutableIntStateOf(minutes * 60) }
+    LaunchedEffect(minutes) {
+        if (minutes <= 0) return@LaunchedEffect
+        val endAt = System.currentTimeMillis() + minutes * 60_000L
+        while (true) {
+            remainingSeconds = ((endAt - System.currentTimeMillis()) / 1000)
+                .coerceAtLeast(0L).toInt()
+            if (remainingSeconds <= 0) {
+                onExpired()
+                break
+            }
+            delay(1000)
+        }
+    }
+    FocusableItem(
+        isFocusTarget = false,
+        leftBoundary = false, rightBoundary = true,
+        upBoundary = false, downBoundary = true,
+        onFocused = onFocused,
+        onClick = onClick,
+        requester = requester,
+        shape = NovaDimens.ShapeControl,
+        backgroundColor = Color.White.copy(alpha = 0.15f),
+        focusedBackgroundColor = Accent,
+        focusColor = Color.White,
+        focusBorderEnabled = false,
+        focusScale = TvFocus.SCALE_CARD,
+        modifier = Modifier.height(32.dp),
+    ) { active ->
+        Box(
+            Modifier.fillMaxHeight().padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_sleep_timer),
+                contentDescription = if (minutes <= 0) "定时已关闭"
+                else "睡眠定时剩余 ${remainingSeconds / 60} 分 ${remainingSeconds % 60} 秒",
+                tint = when {
+                    active -> Color.White
+                    minutes > 0 -> Accent
+                    else -> Color.White
+                },
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -836,6 +1371,8 @@ private fun PlayerProgressSection(
     onSeekBy: (Long) -> Unit,
     onTogglePlay: () -> Unit,
     onPlaybackProgress: () -> Unit,
+    progressRequester: FocusRequester? = null,
+    onProgressFocused: (() -> Unit)? = null,
 ) {
     var positionMs by remember(itemId) { mutableStateOf(0L) }
     var durationMs by remember(itemId) { mutableStateOf(0L) }
@@ -860,6 +1397,8 @@ private fun PlayerProgressSection(
         durationMs = durationMs,
         onSeekBy = onSeekBy,
         onTogglePlay = onTogglePlay,
+        requester = progressRequester,
+        onFocused = onProgressFocused,
     )
 }
 
@@ -870,8 +1409,11 @@ private fun PlayerProgressRow(
     durationMs: Long,
     onSeekBy: (Long) -> Unit,
     onTogglePlay: () -> Unit,
+    requester: FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
 ) {
-    val focusRequester = remember { FocusRequester() }
+    val internalRequester = remember { FocusRequester() }
+    val focusRequester = requester ?: internalRequester
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
 
@@ -901,6 +1443,7 @@ private fun PlayerProgressRow(
             .onFocusChanged { state ->
                 if (state.isFocused) {
                     FocusBoundaryState.update(left = true, right = true, up = true, down = true)
+                    onFocused?.invoke()
                 }
             }
             .onKeyEvent { keyEvent ->
@@ -1025,6 +1568,7 @@ private fun PlayerCircleButton(
     leftBoundary: Boolean = false,
     rightBoundary: Boolean = false,
     requester: FocusRequester? = null,
+    onFocused: (() -> Unit)? = null,
     content: @Composable (active: Boolean) -> Unit,
 ) {
     val internalRequester = remember { FocusRequester() }
@@ -1073,6 +1617,7 @@ private fun PlayerCircleButton(
             .onFocusChanged { state ->
                 if (state.isFocused) {
                     FocusBoundaryState.update(left = true, right = true, up = true, down = true)
+                    onFocused?.invoke()
                 }
             }
             .onKeyEvent { keyEvent ->

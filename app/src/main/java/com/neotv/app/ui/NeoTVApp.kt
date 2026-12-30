@@ -1,6 +1,10 @@
 package com.neotv.app.ui
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -15,12 +19,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -42,11 +49,15 @@ import com.neotv.app.model.Episode
 import com.neotv.app.model.MediaDetail
 import com.neotv.app.model.MediaItem
 import com.neotv.app.model.MediaRow
+import com.neotv.app.model.WatchRecord
 import com.neotv.app.theme.Background
 import com.neotv.app.theme.NovaTheme
 import com.neotv.app.theme.TvFocus
+import coil.imageLoader
+import coil.memory.MemoryCache
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private sealed interface Route {
@@ -58,7 +69,12 @@ private sealed interface Route {
     data object History : Route
     data object Settings : Route
     data object Recommend : Route
-    data class Detail(val item: MediaItem, val from: Route = Route.Home) : Route
+    data class Detail(
+        val item: MediaItem,
+        val from: Route = Route.Home,
+        /** 点击卡片时从 Coil 内存缓存同步取出的背景位图，让详情页首帧就带完整背景 */
+        val backdrop: Bitmap? = null,
+    ) : Route
     data class Player(
         val item: MediaItem,
         val episode: Episode,
@@ -66,6 +82,9 @@ private sealed interface Route {
         val detailFrom: Route = Route.Home,
     ) : Route
 }
+
+/** 冷启动续播浮层只对 3 天内的观看记录生效 */
+private const val RESUME_PROMPT_MAX_AGE_MS = 3L * 24 * 60 * 60 * 1000
 
 /** 顶层导航：状态切换（demo 阶段不引入 Navigation 组件）。 */
 @Composable
@@ -100,6 +119,11 @@ fun NeoTVApp(
     var liveMessage by remember { mutableStateOf<String?>(null) }
 
     var route by remember { mutableStateOf<Route>(Route.Home) }
+    // 离开首页/片库前保存滚动位置：AnimatedContent 切走再返回会重建页面，
+    // 首帧内容高度不足时 ScrollState/LazyGridState 会被压回顶部，返回时据此瞬时复位
+    var savedHomeScroll by remember { mutableIntStateOf(0) }
+    var savedRecommendIndex by remember { mutableIntStateOf(0) }
+    var savedRecommendOffset by remember { mutableIntStateOf(0) }
     // 首页滚动位置 / 选中频道提到顶层：进入详情再返回时不丢滚动位置与选中态
     val homeScrollState = rememberScrollState()
     var homeTab by remember { mutableStateOf("精选") }
@@ -108,11 +132,47 @@ fun NeoTVApp(
     val recommendState = remember { RecommendScreenState() }
     val recommendGridState = rememberLazyGridState()
     val recommendFocusMemory = remember { FocusMemory() }
+    // 播放中切换线路后由回调写入；仅在进入新的影片播放会话时清空，
+    // 保证 PlayerScreen 退出时 onSaveProgress 的旧闭包也能读到最新线路
+    var lastPlayEpisode by remember { mutableStateOf<Episode?>(null) }
+    fun go(target: Route) {
+        if (target is Route.Player && (route as? Route.Player)?.item?.id != target.item.id) {
+            lastPlayEpisode = null
+        }
+        when (route) {
+            Route.Home -> savedHomeScroll = homeScrollState.value
+            Route.Recommend -> {
+                savedRecommendIndex = recommendGridState.firstVisibleItemIndex
+                savedRecommendOffset = recommendGridState.firstVisibleItemScrollOffset
+            }
+            else -> Unit
+        }
+        route = target
+    }
     var detail by remember { mutableStateOf<MediaDetail?>(null) }
     var loadedDetailId by remember { mutableStateOf<String?>(null) }
     var selectedSource by remember { mutableStateOf(0) }
     var favoriteVersion by remember { mutableStateOf(0) }
     var historyVersion by remember { mutableStateOf(0) }
+    /** 同步复用卡片已显示的位图作背景，避免进详情时海报异步解码造成「先暗后亮」闪一下 */
+    fun openDetail(item: MediaItem, from: Route = Route.Home) {
+        val cached = runCatching {
+            context.imageLoader.memoryCache?.get(MemoryCache.Key(item.posterUrl))
+        }.getOrNull()
+        val bitmap = (cached as? BitmapDrawable)?.bitmap
+        go(Route.Detail(item, from = from, backdrop = bitmap))
+    }
+    // 冷启动一次性「最近观看」悬浮卡候选：开屏结束后只取一次，且仅 3 天内有进度未看完的记录才弹；
+    // 关闭/续播即消费掉，之后从详情/播放器返回首页不再弹出，也不干扰首页焦点记忆
+    var coldResumeRecord by remember { mutableStateOf<WatchRecord?>(null) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { splashVisible }.first { !it }
+        val now = System.currentTimeMillis()
+        coldResumeRecord = store.history.firstOrNull {
+            it.watchedAt > 0L && now - it.watchedAt <= RESUME_PROMPT_MAX_AGE_MS &&
+                it.positionMs > 0L && (it.durationMs <= 0L || it.fraction < 0.98f)
+        }
+    }
     var sources by remember { mutableStateOf<List<SourceSite>>(store.sources) }
     // 与默认源同址的历史数据归一为空地址，使其显示为「内置公开源」
     var m3uUrl by remember {
@@ -137,7 +197,9 @@ fun NeoTVApp(
         )
         detailLoadJob = appScope.launch {
             val full = repository.getDoubanDetail(item)
-            detail = detail?.copy(item = full)
+            // 海报始终沿用进入详情前列表里已显示的那张，详情接口只补充评分/简介等信息，
+            // 避免详情接口返回不同 coverUrl 时 AsyncImage 清空重载、背景与左侧海报闪一下
+            detail = detail?.copy(item = full.copy(posterUrl = item.posterUrl.ifBlank { full.posterUrl }))
             // 历史不在打开详情时记录：等真正开始播放后由 PlayerScreen 回调写入
             repository.resolveSources(full, store.sources).collect { state ->
                 detail = detail?.applyResolveState(state)
@@ -245,41 +307,67 @@ fun NeoTVApp(
         targetState = route,
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
-            val forward = targetState.depth() > initialState.depth()
-            val enter = slideInHorizontally(
-                animationSpec = tween(280, easing = TvFocus.SCROLL_EASING)
-            ) { full -> if (forward) full / 9 else -full / 9 } + fadeIn(tween(200))
-            val exit = slideOutHorizontally(
-                animationSpec = tween(280, easing = TvFocus.SCROLL_EASING)
-            ) { full -> if (forward) -full / 16 else full / 16 } + fadeOut(tween(160))
-            enter togetherWith exit
+            // 播放中换线路只更新 Route.Player 的剧集、进出详情页都不播滑入/淡入，
+            // 避免转场过程中背景先淡出再出现，产生「闪一下」的观感
+            if ((initialState is Route.Player && targetState is Route.Player) ||
+                initialState is Route.Detail || targetState is Route.Detail
+            ) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                val forward = targetState.depth() > initialState.depth()
+                val enter = slideInHorizontally(
+                    animationSpec = tween(280, easing = TvFocus.SCROLL_EASING)
+                ) { full -> if (forward) full / 9 else -full / 9 } + fadeIn(tween(200))
+                val exit = slideOutHorizontally(
+                    animationSpec = tween(280, easing = TvFocus.SCROLL_EASING)
+                ) { full -> if (forward) -full / 16 else full / 16 } + fadeOut(tween(160))
+                enter togetherWith exit
+            }
         },
         label = "routeTransition",
     ) { current ->
     when (current) {
-        Route.Home -> HomeScreen(
+        Route.Home -> {
+            fun resumeRecord(record: WatchRecord) {
+                coldResumeRecord = null
+                if (record.canResume) {
+                    val ep = record.episode.copy(url = record.playbackUrl)
+                    go(Route.Player(
+                        record.item.copy(sourceUrl = record.playbackUrl),
+                        ep, detailFrom = Route.Home,
+                    ))
+                } else {
+                    openDetail(record.item)
+                }
+            }
+            HomeScreen(
             banner = banner, rows = rows, loading = homeLoading,
-            onItemClick = { item -> route = Route.Detail(item) },
+            resumeCandidate = coldResumeRecord,
+            onResumeCandidateHandled = { coldResumeRecord = null },
+            onResume = ::resumeRecord,
+            onItemClick = { item -> openDetail(item) },
             onSearchClick = {
                 searchKeyword = ""
                 searchResults = emptyList()
                 searchedKeyword = ""
-                route = Route.Search
+                go(Route.Search)
             },
-            onRecommendClick = { route = Route.Recommend },
-            onLiveClick = { route = Route.Live },
-            onMusicClick = { route = Route.Music },
-            onFavoritesClick = { route = Route.Favorites },
-            onHistoryClick = { route = Route.History },
-            onSettingsClick = { route = Route.Settings },
+            onRecommendClick = { go(Route.Recommend) },
+            onLiveClick = { go(Route.Live) },
+            onMusicClick = { go(Route.Music) },
+            onFavoritesClick = { go(Route.Favorites) },
+            onHistoryClick = { go(Route.History) },
+            onSettingsClick = { go(Route.Settings) },
             scrollState = homeScrollState,
             activeTab = homeTab,
             onActiveTabChange = { homeTab = it },
             focusTargetId = focusMemory.snapshot(),
             onFocusChanged = { focusMemory.currentId = it },
             onExitApp = { (context as? android.app.Activity)?.finish() },
+            restoreScrollOffset = savedHomeScroll,
             modifier = Modifier,
-        )
+            )
+        }
 
         Route.Search -> SearchScreen(
             keyword = searchKeyword,
@@ -299,9 +387,9 @@ fun NeoTVApp(
                     store.addSearchHistory(searchKeyword.trim())
                     searchHistory = store.searchHistory
                 }
-                route = Route.Detail(item, from = Route.Search)
+                openDetail(item, Route.Search)
             },
-            onBack = { route = Route.Home },
+            onBack = { go(Route.Home) },
             modifier = Modifier,
         )
 
@@ -310,14 +398,14 @@ fun NeoTVApp(
             loading = liveLoading,
             initialChannelId = store.liveLastChannelId,
             onChannelSelected = { item -> store.liveLastChannelId = item.id },
-            onBack = { route = Route.Home },
+            onBack = { go(Route.Home) },
             modifier = Modifier,
         )
 
         Route.Music -> MusicScreen(
             repository = musicRepository,
             store = store,
-            onBack = { route = Route.Home },
+            onBack = { go(Route.Home) },
             modifier = Modifier,
         )
 
@@ -325,8 +413,8 @@ fun NeoTVApp(
             val items = remember(favoriteVersion) { store.favorites }
             LibraryScreen(
                 title = "我的收藏", items = items, emptyText = "还没有收藏，去详情页收藏喜欢的影片吧",
-                onItemClick = { item -> route = Route.Detail(item, from = Route.Favorites) },
-                onBack = { route = Route.Home }, modifier = Modifier,
+                onItemClick = { item -> openDetail(item, Route.Favorites) },
+                onBack = { go(Route.Home) }, modifier = Modifier,
                 onClear = { store.clearFavorites(); favoriteVersion++ },
                 onDelete = { item -> store.removeFavorite(item.id); favoriteVersion++ },
             )
@@ -340,16 +428,17 @@ fun NeoTVApp(
                 onItemClick = { item ->
                     val record = records.firstOrNull { it.item.id == item.id }
                     if (record?.canResume == true) {
-                        // 有上次播放的剧集与地址，直接进入播放器并从保存的时间点续播
-                        route = Route.Player(
-                            record.item.copy(sourceUrl = record.episode.url),
-                            record.episode, detailFrom = Route.History,
-                        )
+                        // 有上次播放的剧集与线路，直接按记住的线路进入播放器并续播
+                        val ep = record.episode.copy(url = record.playbackUrl)
+                        go(Route.Player(
+                            record.item.copy(sourceUrl = record.playbackUrl),
+                            ep, detailFrom = Route.History,
+                        ))
                     } else {
-                        route = Route.Detail(item, from = Route.History)
+                        openDetail(item, Route.History)
                     }
                 },
-                onBack = { route = Route.Home },
+                onBack = { go(Route.Home) },
                 onClear = { store.clearHistory(); historyVersion++ },
                 onDelete = { item -> store.removeHistory(item.id); historyVersion++ },
                 modifier = Modifier,
@@ -362,8 +451,10 @@ fun NeoTVApp(
             gridState = recommendGridState,
             focusTargetId = recommendFocusMemory.snapshot(),
             onFocusChanged = { recommendFocusMemory.currentId = it },
-            onItemClick = { item -> route = Route.Detail(item, from = Route.Recommend) },
-            onBack = { route = Route.Home },
+            restoreScrollIndex = savedRecommendIndex,
+            restoreScrollOffset = savedRecommendOffset,
+            onItemClick = { item -> openDetail(item, Route.Recommend) },
+            onBack = { go(Route.Home) },
             modifier = Modifier,
         )
 
@@ -429,7 +520,7 @@ fun NeoTVApp(
                 NovaTheme.select(id)
                 store.themeId = id
             },
-            onBack = { route = Route.Home }, modifier = Modifier,
+            onBack = { go(Route.Home) }, modifier = Modifier,
         )
 
         is Route.Detail -> {
@@ -442,39 +533,68 @@ fun NeoTVApp(
                 onSourceSelect = { selectedSource = it },
                 onEpisodeClick = { episode ->
                     val playItem = (detail?.item ?: current.item).copy(sourceUrl = episode.url)
-                    route = Route.Player(playItem, episode, detailFrom = current.from)
+                    go(Route.Player(playItem, episode, detailFrom = current.from))
                 },
-                onBack = { route = current.from },
+                onBack = { go(current.from) },
                 modifier = Modifier,
                 isFavorite = fav,
                 onToggleFavorite = { store.toggleFavorite(detail?.item ?: current.item); favoriteVersion++ },
+                backdrop = current.backdrop,
             )
         }
 
         is Route.Player -> {
             val progressKey = "${current.item.id}_${current.episode.name}"
+            // 从「继续观看」/ 历史直接续播时没有预先加载详情，后台补拉一次以便播放中也能换线路
+            LaunchedEffect(current.item.id, detail?.item?.id) {
+                if (detail?.item?.id != current.item.id) ensureDetailLoaded(current.item)
+            }
+            // 当前剧集在各播放源下的可用线路：按集名优先匹配，缺失时退回该源首集
+            val switchLines = remember(detail, current.episode.name, current.item.id) {
+                if (detail?.item?.id != current.item.id) emptyList()
+                else detail?.sources.orEmpty().filter { it.available }.mapNotNull { src ->
+                    val ep = src.episodes.firstOrNull { it.name == current.episode.name }
+                        ?: src.episodes.firstOrNull()
+                    ep?.let { PlayerLine("${src.name} · ${it.name}", it) }
+                }.distinctBy { it.episode.url }
+            }
             PlayerScreen(
                 item = current.item, title = current.episode.name,
                 liveMode = current.fromLive,
                 liveChannels = if (current.fromLive) channels else emptyList(),
                 onLiveChannelChanged = { item -> store.liveLastChannelId = item.id },
+                switchLines = if (current.fromLive) emptyList() else switchLines,
+                onLineChanged = { ep ->
+                    lastPlayEpisode = ep
+                    go(current.copy(
+                        item = current.item.copy(sourceUrl = ep.url),
+                        episode = ep,
+                    ))
+                },
                 startPositionMs = if (current.fromLive) 0L
                 else remember(progressKey) { store.getProgress(progressKey) },
                 onSaveProgress = { ms, duration ->
                     if (!current.fromLive) {
-                        store.saveWatch(current.item, current.episode, ms, duration)
+                        val ep = lastPlayEpisode ?: current.episode
+                        store.saveWatch(
+                            current.item.copy(sourceUrl = ep.url), ep, ms, duration,
+                            lineUrl = ep.url,
+                        )
                         historyVersion++
                     }
                 },
                 onPlaybackStarted = {
                     if (!current.fromLive) {
-                        store.addHistory(current.item, current.episode)
+                        val ep = lastPlayEpisode ?: current.episode
+                        store.addHistory(
+                            current.item.copy(sourceUrl = ep.url), ep, lineUrl = ep.url,
+                        )
                         historyVersion++
                     }
                 },
                 onBack = {
-                    if (current.fromLive) route = Route.Live
-                    else route = Route.Detail(current.item, current.detailFrom)
+                    if (current.fromLive) go(Route.Live)
+                    else openDetail(current.item, current.detailFrom)
                 },
                 modifier = Modifier,
             )

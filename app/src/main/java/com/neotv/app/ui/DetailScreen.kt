@@ -1,6 +1,8 @@
 package com.neotv.app.ui
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -33,11 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +80,8 @@ fun DetailScreen(
     modifier: Modifier = Modifier,
     isFavorite: Boolean = false,
     onToggleFavorite: () -> Unit = {},
+    /** 点击卡片时同步取出的已显示海报位图；为空时回退常规异步加载 */
+    backdrop: Bitmap? = null,
 ) {
     BackHandler { onBack() }
 
@@ -90,22 +93,35 @@ fun DetailScreen(
     val listState = rememberLazyListState()
     // 顶部焦点区（主信息区的播放/收藏按钮）回到视野或继续按上键时，把海报标题区平滑滚回顶部
     val topScroll = rememberTopScroll(listState)
-    // 海报高度跟随右侧信息列（最后一行是播放/收藏按钮），保证海报底边与按钮底边对齐；
-    // 宽度固定 180dp，与常见内容高度（约 270dp）正好构成 2:3 比例。
-    val density = LocalDensity.current
-    var infoHeightPx by remember { mutableIntStateOf(0) }
-    val posterHeight = if (infoHeightPx > 0) with(density) { infoHeightPx.toDp() } else 270.dp
+    // 主信息区各行高度全部固定（片名 38 + 8 + 元信息 28 + 10 + 导演 20 + 6 + 主演 20
+    // + 10 + 简介 66 + 16 + 按钮 46 = 268dp），接口返回前后不产生任何高度跳变；
+    // 海报固定 180 × 268dp（约 2:3），底边与播放/收藏按钮底边对齐。
+    val posterHeight = 268.dp
 
     Box(modifier = modifier.fillMaxSize().background(Background)) {
         // ---- 背景：海报铺满整页 + 由上至下渐隐 ----
         // 海报比原版略明显一点（0.34 → 0.35），铺满整页；蒙层顶部较轻、越往下越浓，
         // 让图片从上到下逐渐淡出，底部收尾到稍淡的 BackgroundTop 并完全盖住图片。
         // 不用高斯模糊：TV GPU/低端盒子实时模糊开销极高，低透明海报 + 蒙层零模糊成本。
+        // 直接复用点击瞬间从 Coil 内存缓存同步取出的位图绘制，首帧即有完整背景，
+        // 不再依赖 AsyncImage 异步解码/淡入；缓存未命中时才回退常规加载。
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer { alpha = 0.35f }
         ) {
-            Poster(item.posterUrl, ContentScale.Crop)
+            val backdropPainter = remember(backdrop) {
+                runCatching { backdrop?.asImageBitmap()?.let(::BitmapPainter) }.getOrNull()
+            }
+            if (backdropPainter != null) {
+                Image(
+                    painter = backdropPainter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Poster(item.posterUrl, ContentScale.Crop)
+            }
         }
         Box(
             Modifier.fillMaxSize().background(
@@ -146,22 +162,22 @@ fun DetailScreen(
                         Poster(item.posterUrl, ContentScale.Crop)
                     }
 
-                    Column(
-                        modifier = Modifier.weight(1f).onSizeChanged { infoHeightPx = it.height }
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             item.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold,
                             lineHeight = 34.sp,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.height(38.dp),
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
 
-                        // 评分 + 年份 + 地区 + 类型（合并成一行，不再和 subtitle 重复展示）
+                        // 评分 + 年份 + 地区 + 类型：固定单行 28dp，不再用 FlowRow 换行撑高
                         val genreList = item.genres.split("/", " ", "·").map { it.trim() }
-                            .filter { it.isNotBlank() }.take(4)
-                        FlowRow(
+                            .filter { it.isNotBlank() }.take(3)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(28.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (item.hasRating) {
                                 Box(
@@ -170,19 +186,17 @@ fun DetailScreen(
                                         .padding(horizontal = 9.dp, vertical = 4.dp)
                                 ) {
                                     Text("★ ${item.rating}", color = Gold, fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold)
+                                        fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                             }
                             if (item.year.isNotBlank()) MetaChip(item.year)
                             if (item.region.isNotBlank()) MetaChip(item.region)
                             genreList.forEach { MetaChip(it, tint = Gold) }
                         }
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         DetailLine("导演", item.director)
-                        if (item.director.isNotBlank() && item.actors.isNotBlank()) {
-                            Spacer(Modifier.height(5.dp))
-                        }
+                        Spacer(Modifier.height(6.dp))
                         DetailLine("主演", item.actors)
                         Spacer(Modifier.height(10.dp))
 
@@ -193,6 +207,7 @@ fun DetailScreen(
                             lineHeight = 20.sp,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.height(66.dp),
                         )
                         Spacer(Modifier.height(16.dp))
 
@@ -473,14 +488,19 @@ private fun MetaChip(text: String, color: Color = Color.White.copy(alpha = 0.88f
     }
 }
 
+/** 固定单行 20dp：接口未返回时保持占位，避免导演/主演行出现后把下方内容挤下去 */
 @Composable
 private fun DetailLine(label: String, value: String) {
-    if (value.isBlank()) return
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$label  ", color = TextSecondary, fontSize = 12.5.sp)
-        Text(
-            value, color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+    Row(
+        modifier = Modifier.fillMaxWidth().height(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (value.isNotBlank()) {
+            Text("$label  ", color = TextSecondary, fontSize = 12.5.sp, maxLines = 1)
+            Text(
+                value, color = Color.White.copy(alpha = 0.88f), fontSize = 12.5.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

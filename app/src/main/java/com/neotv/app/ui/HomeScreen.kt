@@ -104,6 +104,7 @@ import com.neotv.app.R
 import com.neotv.app.config.AppConfig
 import com.neotv.app.model.MediaItem
 import com.neotv.app.model.MediaRow
+import com.neotv.app.model.WatchRecord
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.AccentEnd
 import com.neotv.app.theme.Background
@@ -225,6 +226,10 @@ fun HomeScreen(
     banner: List<MediaItem>,
     rows: List<MediaRow>,
     loading: Boolean,
+    /** 冷启动一次性悬浮卡候选；关闭或续播后由 onResumeCandidateHandled 消费 */
+    resumeCandidate: WatchRecord? = null,
+    onResumeCandidateHandled: () -> Unit = {},
+    onResume: (WatchRecord) -> Unit = {},
     onItemClick: (MediaItem) -> Unit,
     onSearchClick: () -> Unit,
     onRecommendClick: () -> Unit = {},
@@ -240,6 +245,8 @@ fun HomeScreen(
     focusTargetId: String? = null,
     onFocusChanged: (String) -> Unit = {},
     onExitApp: () -> Unit = {},
+    /** 从其它页面返回时的滚动位置：首帧直接复位，避免先显示顶部再等焦点恢复滚下来 */
+    restoreScrollOffset: Int = 0,
 ) {
     val initialTarget = remember { focusTargetId }
     val scope = rememberCoroutineScope()
@@ -337,9 +344,19 @@ fun HomeScreen(
         anchoredRow = null
     }
 
+    // 从其它页面返回时首帧瞬时复位滚动位置；不依赖 120ms 后的焦点恢复再滚回来，消除「先顶部→再跳到焦点」两段跳
+    LaunchedEffect(Unit) {
+        if (restoreScrollOffset <= 0) return@LaunchedEffect
+        withFrameNanos { }
+        scrollState.scrollTo(restoreScrollOffset)
+    }
+
     // 首次数据到达时先出首行，其余行逐帧补齐：避免一帧内组合全部分类造成长帧卡顿；
     // 补齐后所有行常驻组合，纵向滚动只做位移，不再临时组合新行
-    var revealedRows by remember { mutableIntStateOf(0) }
+    // 返回恢复场景直接全量出齐，保证首帧内容高度足够、ScrollState 不被压回顶部
+    var revealedRows by remember {
+        mutableIntStateOf(if (restoreScrollOffset > 0 && rows.isNotEmpty()) rows.size else 0)
+    }
     LaunchedEffect(rows) {
         if (rows.isEmpty()) {
             revealedRows = 0
@@ -355,6 +372,19 @@ fun HomeScreen(
 
     // 首页退出询问：一次返回弹出确认弹窗；弹窗已弹出时再按返回只关闭弹窗，需点「退出」才真正退出
     var exitConfirm by remember { mutableStateOf(false) }
+
+    // 冷启动一次性悬浮卡：候选到达时显示，关闭/倒计时/续播后消费掉，不参与首页焦点记忆
+    var resumePromptVisible by remember { mutableStateOf(resumeCandidate != null) }
+    LaunchedEffect(resumeCandidate) {
+        if (resumeCandidate != null) resumePromptVisible = true
+    }
+    fun dismissResumePrompt() {
+        if (!resumePromptVisible) return
+        resumePromptVisible = false
+        onResumeCandidateHandled()
+        // 关闭后焦点归位到当前 active 频道 tab（与首页回顶/返回键的落点一致）
+        runCatching { activeTabRequester.requestFocus() }
+    }
 
     // 弹窗显隐过渡：遮罩淡入淡出 + 卡片弹性缩放/淡入淡出；current/target 任一为 true 时保持挂载
     val dialogTransition = updateTransition(targetState = exitConfirm, label = "exitDialog")
@@ -384,7 +414,11 @@ fun HomeScreen(
     // 按返回都先滚回顶部并把焦点交给 active tab；列表在顶部时焦点在内容区则回 active tab，
     // 焦点已在顶栏则弹出退出确认
     BackHandler(enabled = exitConfirm) { exitConfirm = false }
-    BackHandler(enabled = !exitConfirm && !dialogMounted) {
+    // 悬浮续播卡在时，返回键只关闭它，不触发首页的回顶/退出确认
+    BackHandler(enabled = resumePromptVisible && !exitConfirm && !dialogMounted) {
+        dismissResumePrompt()
+    }
+    BackHandler(enabled = !exitConfirm && !dialogMounted && !resumePromptVisible) {
         when {
             listScrolledDown() -> {
                 tabFocusTick++
@@ -567,6 +601,19 @@ fun HomeScreen(
         }
 
     }
+        // 冷启动一次性悬浮续播卡：层级在首页内容之上、退出确认弹窗之下
+        if (resumeCandidate != null) {
+            ResumePromptOverlay(
+                record = resumeCandidate,
+                visible = resumePromptVisible,
+                onDismiss = ::dismissResumePrompt,
+                onResume = { record ->
+                    resumePromptVisible = false
+                    onResumeCandidateHandled()
+                    onResume(record)
+                },
+            )
+        }
         // 首页退出确认弹窗：一次返回弹出，点「退出」才真正退出；带显隐过渡动画
         ExitConfirmDialog(
             mounted = dialogMounted,

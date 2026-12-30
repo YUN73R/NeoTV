@@ -128,18 +128,23 @@ class AppStore(context: Context) {
      * 只在真正开始播放后才调用：写入或顶置一条观看记录。
      * 已有记录会保留上次的进度，仅在播放开始后刷新剧集与观看时间。
      */
-    fun addHistory(item: MediaItem, episode: Episode = Episode("", "")) {
+    fun addHistory(item: MediaItem, episode: Episode = Episode("", ""), lineUrl: String = "") {
         val current = history.toMutableList()
         val index = current.indexOfFirst { it.item.id == item.id }
         val old = if (index >= 0) current.removeAt(index) else null
+        val savedLine = lineUrl.ifBlank { episode.url }
         val record = if (old != null) {
             old.copy(
                 item = item,
                 episode = if (episode.name.isNotBlank()) episode else old.episode,
                 watchedAt = System.currentTimeMillis(),
+                lineUrl = savedLine.ifBlank { old.lineUrl.orEmpty() },
             )
         } else {
-            WatchRecord(item = item, episode = episode, watchedAt = System.currentTimeMillis())
+            WatchRecord(
+                item = item, episode = episode, watchedAt = System.currentTimeMillis(),
+                lineUrl = savedLine,
+            )
         }
         current.add(0, record)
         history = current.take(30)
@@ -156,19 +161,27 @@ class AppStore(context: Context) {
     }
 
     /** 退出播放器时记录观看时间与进度，并同步写入播放器读取的进度 key */
-    fun saveWatch(item: MediaItem, episode: Episode, positionMs: Long, durationMs: Long) {
+    fun saveWatch(
+        item: MediaItem, episode: Episode, positionMs: Long, durationMs: Long,
+        lineUrl: String = "",
+    ) {
         saveProgress("${item.id}_${episode.name}", positionMs)
         val current = history.toMutableList()
         val index = current.indexOfFirst { it.item.id == item.id }
         val old = if (index >= 0) current.removeAt(index) else null
+        val savedLine = lineUrl.ifBlank { episode.url }
         val record = if (old != null) {
             old.copy(
                 item = item, episode = episode, positionMs = positionMs,
                 durationMs = if (durationMs > 0) durationMs else old.durationMs,
                 watchedAt = System.currentTimeMillis(),
+                lineUrl = savedLine.ifBlank { old.lineUrl.orEmpty() },
             )
         } else {
-            WatchRecord(item, episode, positionMs, durationMs, System.currentTimeMillis())
+            WatchRecord(
+                item, episode, positionMs, durationMs, System.currentTimeMillis(),
+                lineUrl = savedLine,
+            )
         }
         current.add(0, record)
         history = current.take(30)

@@ -108,6 +108,8 @@ class RecommendScreenState {
     // 当前筛选条件对应的多子查询分页器（突破豆瓣单条件 500 条上限）
     internal var pager: RecommendPager? = null
     var reloadTick by mutableIntStateOf(0)
+    /** 已加载的筛选条件：返回本页时条件未变就不清空列表重载，保住滚动位置与焦点 */
+    internal var loadedQueryKey: List<String>? = null
 }
 
 /**
@@ -125,8 +127,16 @@ fun RecommendScreen(
     focusTargetId: String? = null,
     onFocusChanged: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    /** 从详情返回时的网格滚动位置：首帧瞬时复位，避免先顶部再等焦点恢复滚回 */
+    restoreScrollIndex: Int = 0,
+    restoreScrollOffset: Int = 0,
 ) {
     val initialTarget = remember { focusTargetId }
+    LaunchedEffect(Unit) {
+        if (restoreScrollIndex <= 0 && restoreScrollOffset <= 0) return@LaunchedEffect
+        withFrameNanos { }
+        gridState.scrollToItem(restoreScrollIndex, restoreScrollOffset)
+    }
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val topThresholdPx = with(density) { 80.dp.toPx() }
@@ -220,7 +230,11 @@ fun RecommendScreen(
     }
 
     // 任意筛选条件变化：清空列表并拉第一页（旧请求随 key 变化自动取消）
-    LaunchedEffect(state.categoryId, state.type, state.area, state.year, state.sort, state.reloadTick) {
+    val queryKey = listOf(state.categoryId, state.type, state.area, state.year, state.sort, state.reloadTick.toString())
+    LaunchedEffect(queryKey) {
+        // 从详情/播放器返回本页时筛选条件未变且已有数据，直接保留列表与滚动位置，不清空重载
+        if (state.loadedQueryKey == queryKey && state.items.isNotEmpty()) return@LaunchedEffect
+        state.loadedQueryKey = queryKey
         // 换了筛选条件：列表重建，之前记录的行锚点与待接管焦点失效
         anchoredRow = -1
         focusCentering.cancel()
