@@ -731,7 +731,7 @@ private fun ExitConfirmDialog(
                             focusedBackgroundColor = Color.White.copy(alpha = 0.14f),
                             focusColor = Color.Transparent,
                             focusBorderWidth = 2.dp,
-                            focusScale = 1.07f,
+                            focusScale = TvFocus.SCALE_BANNER,
                             modifier = Modifier.weight(1f).aspectRatio(1.45f),
                         ) {
                             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(13.dp))) {
@@ -781,7 +781,7 @@ private fun ExitConfirmDialog(
                     backgroundColor = SurfaceLight.copy(alpha = 0.86f),
                     focusedBackgroundBrush = focusGradient,
                     focusBorderEnabled = false,
-                    focusScale = 1.04f,
+                    focusScale = TvFocus.SCALE_TAB,
                     modifier = Modifier.width(132.dp).height(42.dp),
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -802,7 +802,7 @@ private fun ExitConfirmDialog(
                     backgroundColor = SurfaceLight.copy(alpha = 0.86f),
                     focusedBackgroundBrush = focusGradient,
                     focusBorderEnabled = false,
-                    focusScale = 1.04f,
+                    focusScale = TvFocus.SCALE_TAB,
                     modifier = Modifier.width(140.dp).height(42.dp),
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1425,7 +1425,7 @@ private fun HeroBanner(
                                 // 随焦点缩放一起放大；焦点态渐变边框保持默认不动
                                 focusColor = Color.Transparent,
                                 edgeGlowRadius = 7.dp,
-                                focusScale = 1.04f,
+                                focusScale = TvFocus.SCALE_TAB,
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                             ) { active ->
                                 HeroCard(item, active)
@@ -1713,7 +1713,7 @@ fun PosterCard(
         onLeftKey = onLeftKey, onRightKey = onRightKey,
         shape = NovaDimens.ShapePoster, backgroundColor = Surface,
         // 对齐奇异果 TV：细白边 + 更大卡间距，不要发光
-        focusColor = Color.Transparent, focusScale = 1.06f,
+        focusColor = Color.Transparent, focusScale = TvFocus.SCALE_CARD,
         modifier = modifier.aspectRatio(2f / 3f),
     ) { active ->
         Box(Modifier.fillMaxSize().clip(NovaDimens.ShapePoster)) {

@@ -67,6 +67,7 @@ import com.neotv.app.focus.FocusBoundaryState
 import com.neotv.app.lan.LanInputKind
 import com.neotv.app.lan.LanInputServer
 import com.neotv.app.lan.QrCode
+import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.Background
 import com.neotv.app.theme.BackgroundTop
@@ -314,7 +315,7 @@ fun SettingsScreen(
                     )
                 ) },
                                         focusColor = palette.accent,
-                                        focusScale = 1.03f,
+                                        focusScale = TvFocus.SCALE_BUTTON,
                                         modifier = Modifier.weight(1f).height(62.dp),
                                     ) { active ->
                                         Row(
@@ -424,7 +425,7 @@ fun SettingsScreen(
                     onFocused = { initialFocusArmed = false }, onClick = { showAdd = true },
                     shape = NovaDimens.ShapeAction, backgroundColor = Accent,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     requester = anchorRequester,
                     modifier = Modifier.height(NovaDimens.ActionHeight),
                 ) { active ->
@@ -574,7 +575,7 @@ fun SettingsScreen(
                         Color.White.copy(alpha = 0.08f),
                     )
                 ) },
-                                focusColor = Color.White, focusScale = 1.02f,
+                                focusColor = Color.White, focusScale = TvFocus.SCALE_CONTROL,
                                 modifier = Modifier.weight(1f).height(64.dp),
                             ) { itemActive ->
                                 Column(
@@ -682,7 +683,7 @@ fun SettingsScreen(
                 ) },
                     // 通栏行宽度约为上方卡片的两倍，按相同视觉外扩量（每边约 4dp）收小倍率，
                     // 与上方卡片聚焦幅度一致，也不会顶到屏幕左右边缘
-                    focusScale = 1.01f,
+                    focusScale = TvFocus.SCALE_WIDE,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) { active ->
                     Row(
@@ -720,7 +721,7 @@ fun SettingsScreen(
                         Color.White.copy(alpha = 0.08f),
                     )
                 ) },
-                    focusScale = 1.01f,
+                    focusScale = TvFocus.SCALE_WIDE,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) { active ->
                     Row(
@@ -1000,7 +1001,7 @@ private fun AddSourceDialog(
                     onUpKey = { runCatching { apiRequester.requestFocus() } },
                     shape = NovaDimens.ShapeControl, backgroundColor = SurfaceLight,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     modifier = Modifier.height(36.dp),
                 ) { active ->
                     Box(
@@ -1022,7 +1023,7 @@ private fun AddSourceDialog(
                     onUpKey = { runCatching { apiRequester.requestFocus() } },
                     shape = NovaDimens.ShapeControl, backgroundColor = Accent,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     modifier = Modifier.height(36.dp),
                 ) {
                     Box(
@@ -1145,7 +1146,7 @@ private fun M3uDialog(
                     onUpKey = { runCatching { inputRequester.requestFocus() } },
                     shape = NovaDimens.ShapeControl, backgroundColor = SurfaceLight,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     modifier = Modifier.height(36.dp),
                 ) { active ->
                     Box(
@@ -1167,7 +1168,7 @@ private fun M3uDialog(
                     onUpKey = { runCatching { inputRequester.requestFocus() } },
                     shape = NovaDimens.ShapeControl, backgroundColor = Accent,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     modifier = Modifier.height(36.dp),
                 ) {
                     Box(
@@ -1339,7 +1340,7 @@ private fun AboutUsDialog(
                     onFocused = {}, onClick = onClose,
                     shape = NovaDimens.ShapeAction, backgroundColor = Accent,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     modifier = Modifier.height(38.dp),
                 ) {
                     Box(
@@ -1435,7 +1436,7 @@ private fun UpdateFoundDialog(
                     onFocused = {}, onClick = onDismiss,
                     shape = NovaDimens.ShapeControl, backgroundColor = SurfaceLight,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     modifier = Modifier.height(36.dp),
                 ) { active ->
                     Box(
@@ -1455,7 +1456,7 @@ private fun UpdateFoundDialog(
                     onFocused = {}, onClick = { if (!downloading) onDownload() },
                     shape = NovaDimens.ShapeControl, backgroundColor = Accent,
                     focusedBackgroundColor = Accent, focusColor = Color.White,
-                    focusScale = 1.02f,
+                    focusScale = TvFocus.SCALE_CONTROL,
                     modifier = Modifier.height(36.dp),
                 ) {
                     Box(

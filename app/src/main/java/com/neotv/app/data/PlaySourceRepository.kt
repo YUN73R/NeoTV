@@ -22,7 +22,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -64,11 +63,7 @@ sealed interface SourceResolveState {
  * 这样同一部影片命中的源就能和旧项目对齐（只会更多、不会更少）。
  */
 class PlaySourceRepository(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(8500, TimeUnit.MILLISECONDS)
-        .build(),
+    private val client: OkHttpClient = NetClient.forApi(connectMs = 5_000L, readMs = 8_000L, callMs = 8_500L),
     private val gson: Gson = Gson(),
 ) {
     fun resolve(item: MediaItem, configured: List<SourceSite>): Flow<SourceResolveState> = channelFlow {

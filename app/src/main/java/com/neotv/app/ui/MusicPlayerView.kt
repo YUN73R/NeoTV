@@ -257,7 +257,7 @@ internal fun MusicPlayerView(
                     backgroundColor = Color.White.copy(alpha = 0.10f),
                     focusedBackgroundColor = Accent,
                     focusBorderWidth = 2.dp,
-                    focusScale = 1.10f,
+                    focusScale = TvFocus.SCALE_ICON,
                     modifier = Modifier.align(Alignment.CenterStart).size(30.dp),
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -606,7 +606,7 @@ internal fun MusicPlayerView(
                         backgroundColor = Color.White.copy(alpha = 0.08f),
                         focusedBackgroundColor = Accent,
                         focusBorderWidth = 2.dp,
-                        focusScale = 1.06f,
+                        focusScale = TvFocus.SCALE_CARD,
                         modifier = Modifier.width(42.dp).height(30.dp),
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -634,7 +634,7 @@ internal fun MusicPlayerView(
                         backgroundColor = Color.White.copy(alpha = 0.08f),
                         focusedBackgroundColor = Accent,
                         focusBorderWidth = 2.dp,
-                        focusScale = 1.06f,
+                        focusScale = TvFocus.SCALE_CARD,
                         modifier = Modifier.width(42.dp).height(30.dp),
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -721,7 +721,7 @@ internal fun MusicPlayerView(
                                 )
                             ),
                             focusBorderWidth = 2.dp,
-                            focusScale = 1.06f,
+                            focusScale = TvFocus.SCALE_CARD,
                             modifier = Modifier.width(52.dp).height(32.dp),
                         ) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -756,7 +756,7 @@ internal fun MusicPlayerView(
                         else Accent.copy(alpha = 0.26f),
                         focusedBackgroundColor = Accent,
                         focusBorderWidth = 2.dp,
-                        focusScale = 1.06f,
+                        focusScale = TvFocus.SCALE_CARD,
                         modifier = Modifier.width(42.dp).height(30.dp),
                     ) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -785,7 +785,7 @@ internal fun MusicPlayerView(
                         backgroundColor = if (showQueue) Accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
                         focusedBackgroundColor = Accent,
                         focusBorderWidth = 2.dp,
-                        focusScale = 1.06f,
+                        focusScale = TvFocus.SCALE_CARD,
                         modifier = Modifier.height(32.dp),
                     ) {
                         Row(
@@ -1158,7 +1158,7 @@ private fun PlayerCircleButton(
             backgroundColor = if (primary) Color.Transparent else Color.White.copy(alpha = 0.09f),
             focusedBackgroundColor = if (primary) Color.Transparent else Accent,
             focusBorderWidth = if (primary) 2.5.dp else 2.dp,
-            focusScale = 1.10f,
+            focusScale = TvFocus.SCALE_ICON,
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(

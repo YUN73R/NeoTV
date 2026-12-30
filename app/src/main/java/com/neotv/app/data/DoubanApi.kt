@@ -19,7 +19,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 /** 豆瓣 rexxar 接口的原始返回结构（只声明用得上的字段） */
 private data class DoubanSubject(
@@ -74,10 +73,7 @@ private data class FilterTagGroup(val type: String? = null, val tags: List<Strin
  * 使用 rexxar 移动接口，直连可用；带 UA / Referer 头模拟移动端。
  */
 class DoubanApi(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build(),
+    private val client: OkHttpClient = NetClient.forApi(connectMs = 10_000L, readMs = 10_000L),
     private val gson: Gson = Gson(),
 ) {
     private fun get(path: String): String? {

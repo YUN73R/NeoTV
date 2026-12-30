@@ -653,7 +653,7 @@ fun PlayerScreen(
                                 focusColor = Color.White,
                                 focusBorderEnabled = true,
                                 focusBorderWidth = 1.5.dp,
-                                focusScale = 1.05f,
+                                focusScale = TvFocus.SCALE_PLAYER_CONTROL,
                                 modifier = Modifier.height(28.dp),
                             ) { active ->
                                 Box(
@@ -726,7 +726,7 @@ fun PlayerScreen(
                             focusedBackgroundColor = Accent,
                             focusColor = Color.White,
                             focusBorderEnabled = false,
-                            focusScale = 1.06f,
+                            focusScale = TvFocus.SCALE_CARD,
                             modifier = Modifier.align(Alignment.CenterEnd).height(32.dp),
                         ) {
                             Box(

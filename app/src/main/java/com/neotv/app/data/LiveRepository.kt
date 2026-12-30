@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.concurrent.TimeUnit
 
 /** 直播频道来源：公开列表 / 自定义 m3u / 内置测试流 */
 enum class LiveSource { PUBLIC, CUSTOM, BUILTIN }
@@ -28,10 +27,7 @@ data class LiveChannels(
  */
 class LiveRepository(
     private val store: AppStore,
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build(),
+    private val client: OkHttpClient = NetClient.forApi(connectMs = 10_000L, readMs = 15_000L),
 ) {
     /** 加载频道（缓存优先，保证快速出画面；无缓存时才远程拉取） */
     suspend fun loadChannels(customM3uUrl: String): LiveChannels = withContext(Dispatchers.IO) {

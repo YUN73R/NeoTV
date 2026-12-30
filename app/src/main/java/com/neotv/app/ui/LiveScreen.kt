@@ -60,6 +60,7 @@ import com.neotv.app.data.LiveRepository
 import com.neotv.app.model.MediaItem
 import com.neotv.app.player.PlayerListener
 import com.neotv.app.player.PlayerManager
+import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.Gold
 import com.neotv.app.theme.Background
@@ -584,7 +585,7 @@ private fun LiveContent(
                                 focusedBackgroundBrush = if (selected) activeGradient else null,
                                 focusedBackgroundColor = Color.White.copy(alpha = 0.14f),
                                 focusColor = Color.White,
-                                focusScale = 1.03f,
+                                focusScale = TvFocus.SCALE_BUTTON,
                                 modifier = Modifier.fillMaxWidth().height(42.dp),
                             ) { active ->
                                 Box(
@@ -639,7 +640,7 @@ private fun LiveContent(
                                 focusedBackgroundBrush = if (selected) activeGradient else null,
                                 focusedBackgroundColor = Color.White.copy(alpha = 0.14f),
                                 focusColor = Color.White,
-                                focusScale = 1.02f,
+                                focusScale = TvFocus.SCALE_CONTROL,
                                 modifier = Modifier.fillMaxWidth().height(46.dp),
                             ) { active ->
                                 Row(

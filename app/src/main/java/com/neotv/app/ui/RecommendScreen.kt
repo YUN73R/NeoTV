@@ -73,6 +73,7 @@ import com.neotv.app.model.MediaItem
 import com.neotv.app.model.RecommendCategory
 import com.neotv.app.model.RecommendMeta
 import com.neotv.app.model.RecommendSort
+import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.AccentEnd
 import com.neotv.app.theme.Gold
@@ -743,7 +744,7 @@ private fun RecommendPosterCard(
         onFocused = onFocused, onClick = onClick,
         onLeftKey = onLeftKey, onRightKey = onRightKey,
         shape = NovaDimens.ShapePoster, backgroundColor = Surface,
-        focusColor = Color.Transparent, focusScale = 1.06f,
+        focusColor = Color.Transparent, focusScale = TvFocus.SCALE_CARD,
         modifier = modifier.aspectRatio(2f / 3f),
     ) { active ->
         Box(Modifier.fillMaxSize().clip(NovaDimens.ShapePoster)) {

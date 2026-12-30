@@ -25,6 +25,21 @@ object TvFocus {
     const val SCALE_NORMAL = 1.0f
 
     /**
+     * 焦点缩放档位（按控件体量分级，替换各页面散落的魔法数；数值与各页面原值一致，不改视觉）：
+     * 主档：超宽通栏 1.01 / 常规按钮与列表行 1.02 / 大卡片 1.06。
+     */
+    const val SCALE_WIDE = 1.01f
+    const val SCALE_CONTROL = 1.02f
+    const val SCALE_CARD = 1.06f
+    /** 低频具名档：迷你播放器条 / 小按钮 / 标签 / 播放器控制 / 首页 Banner / 音乐主按钮 */
+    const val SCALE_MINI_PLAYER = 1.012f
+    const val SCALE_BUTTON = 1.03f
+    const val SCALE_TAB = 1.04f
+    const val SCALE_PLAYER_CONTROL = 1.05f
+    const val SCALE_BANNER = 1.07f
+    const val SCALE_ICON = 1.10f
+
+    /**
      * 聚焦光晕：只保留主题色环境光（四边均匀），去掉黑色投影避免发暗。
      * ambientColor 做均匀发光，spotColor 透明以免出现方向性明暗。
      */

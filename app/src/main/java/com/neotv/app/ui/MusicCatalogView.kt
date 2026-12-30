@@ -209,7 +209,7 @@ internal fun MusicCatalogView(
                                                             shape = RoundedCornerShape(6.dp),
                                                             backgroundColor = Color.Transparent,
                                                             focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
-                                                            focusScale = 1.02f,
+                                                            focusScale = TvFocus.SCALE_CONTROL,
                                                         ) {
                                                             Text(
                                                                 singerLine,
@@ -284,7 +284,7 @@ internal fun MusicCatalogView(
                                                     backgroundColor = Color.Transparent,
                                                     backgroundBrush = activeGradient,
                                                     focusedBackgroundBrush = activeGradientFocused,
-                                                    focusScale = 1.02f,
+                                                    focusScale = TvFocus.SCALE_CONTROL,
                                                     modifier = Modifier
                                                         .width(if (compact) 152.dp else 126.dp)
                                                         .height(if (compact) 44.dp else 36.dp),

@@ -22,14 +22,12 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 /**
  * 音乐数据源（QQ 音乐游客接口 + 无损站回退）：
@@ -42,12 +40,8 @@ import java.util.concurrent.TimeUnit
  */
 class MusicRepository {
     private val gson = Gson()
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        // 整个 call 的总时长上限，避免串行兜底解析长时间挂住
-        .callTimeout(25, TimeUnit.SECONDS)
-        .build()
+    // 整个 call 的总时长上限，避免串行兜底解析长时间挂住
+    private val client = NetClient.forApi(connectMs = 12_000L, readMs = 20_000L, callMs = 25_000L)
 
     private val chartCache = ConcurrentHashMap<Int, MusicChart>()
     private val lyricsCache = ConcurrentHashMap<String, List<LyricLine>>()

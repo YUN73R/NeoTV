@@ -8,12 +8,10 @@ import androidx.core.content.FileProvider
 import com.neotv.app.config.AppConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.TimeUnit
 
 /**
  * App 内自更新管理器：
@@ -30,10 +28,7 @@ import java.util.concurrent.TimeUnit
  * }
  */
 class UpdateManager(private val context: Context) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val client = NetClient.forApi(connectMs = 15_000L, readMs = 30_000L)
 
     data class UpdateInfo(
         val versionCode: Int,

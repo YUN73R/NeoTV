@@ -74,6 +74,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.RenderEffect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.BlendMode
@@ -139,6 +140,7 @@ import com.neotv.app.model.MusicRank
 import com.neotv.app.model.MusicTrack
 import com.neotv.app.player.PlayerListener
 import com.neotv.app.player.PlayerManager
+import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.Gold
 import com.neotv.app.theme.AccentEnd
@@ -1657,7 +1659,7 @@ fun MusicScreen(
                         listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.05f)),
                     ),
                     focusBorderWidth = 2.5.dp,
-                    focusScale = 1.012f,
+                    focusScale = TvFocus.SCALE_MINI_PLAYER,
                     modifier = Modifier.height(60.dp).fillMaxWidth(),
                 ) { active ->
                     Box(Modifier.fillMaxSize().background(SurfaceLight)) {
@@ -2597,7 +2599,7 @@ private fun MusicSearchEntry(
         backgroundColor = Surface.copy(alpha = 0.5f),
         focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
         restingBorder = idleBorder,
-        focusScale = 1.02f,
+        focusScale = TvFocus.SCALE_CONTROL,
         modifier = Modifier.fillMaxWidth().height(40.dp),
     ) { active ->
         Row(
@@ -2989,7 +2991,7 @@ private fun MusicChartView(
                                 playing = playingId == item.id,
                                 showRankBadge = true,
                                 isMv = chart.isMv,
-                                focusScale = 1.02f,
+                                focusScale = TvFocus.SCALE_CONTROL,
                                 onFocused = {
                                     onRowFocused(index)
                                     // 页头是 index 0，歌曲行在 LazyColumn 里的位置要 +1
@@ -3181,13 +3183,14 @@ private fun MiniProgressFill(
     )
 }
 
-/** 迷你播放器模糊背景的单层封面，透明度与缩放由外层交叉淡化动画驱动 */
+/** 迷你播放器模糊背景的单层封面：透明度与缩放在绘制阶段读取动画状态，动画期间不重组 */
 @Composable
 private fun MiniBackdropLayer(
     url: String,
-    alpha: Float,
-    scale: Float,
-    blurPx: Float,
+    progress: State<Float>,
+    baseAlpha: Float,
+    oldLayer: Boolean,
+    blurEffect: RenderEffect?,
 ) {
     val context = LocalContext.current
     val request = remember(context, url) {
@@ -3198,12 +3201,12 @@ private fun MiniBackdropLayer(
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize().graphicsLayer {
-            this.alpha = alpha
-            scaleX = scale
-            scaleY = scale
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
-            }
+            val t = progress.value
+            alpha = (if (oldLayer) 1f - t else t) * baseAlpha
+            val s = (if (oldLayer) 1.08f else 1.035f) + 0.045f * t
+            scaleX = s
+            scaleY = s
+            if (blurEffect != null) renderEffect = blurEffect
         },
     )
 }
@@ -3239,14 +3242,20 @@ private fun MiniPlayerBackdrop(
     }
 
     val baseAlpha = if (active) 0.85f else 0.78f
-    val t = fade.value
+    // 模糊只在半径变化时构建一次，避免切歌动画每帧重建 BlurEffect
+    val blurEffect = remember(blurPx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            BlurEffect(blurPx, blurPx, TileMode.Clamp)
+        } else null
+    }
+    val progress = remember(fade) { derivedStateOf { fade.value } }
     Box(Modifier.fillMaxSize()) {
         val old = previousUrl
         if (!old.isNullOrBlank()) {
-            MiniBackdropLayer(old, (1f - t) * baseAlpha, 1.08f + 0.045f * t, blurPx)
+            MiniBackdropLayer(old, progress, baseAlpha, oldLayer = true, blurEffect)
         }
         if (shownUrl.isNotBlank()) {
-            MiniBackdropLayer(shownUrl, t * baseAlpha, 1.035f + 0.045f * t, blurPx)
+            MiniBackdropLayer(shownUrl, progress, baseAlpha, oldLayer = false, blurEffect)
         }
     }
 }
@@ -3414,7 +3423,7 @@ private fun MvCard(
         shape = RoundedCornerShape(8.dp),
         backgroundColor = Color.Transparent,
         focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
-        focusScale = 1.02f,
+        focusScale = TvFocus.SCALE_CONTROL,
         modifier = modifier,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 4.dp)) {
@@ -3476,7 +3485,7 @@ private fun NewSongCompactRow(
         shape = RoundedCornerShape(8.dp),
         backgroundColor = Color.Transparent,
         focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f),
-        focusScale = 1.02f,
+        focusScale = TvFocus.SCALE_CONTROL,
         // 上下左右边距一致：封面 48dp + 上下各 7dp = 62dp，左右同样 7dp
         modifier = modifier.height(62.dp),
     ) {
@@ -3765,7 +3774,7 @@ private fun MiniIconButton(
         backgroundColor = if (primary) Accent else Color.White.copy(alpha = 0.08f),
         focusedBackgroundColor = if (primary) AccentEnd else Accent,
         focusBorderWidth = 2.dp,
-        focusScale = 1.06f,
+        focusScale = TvFocus.SCALE_CARD,
         modifier = modifier.size(size),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

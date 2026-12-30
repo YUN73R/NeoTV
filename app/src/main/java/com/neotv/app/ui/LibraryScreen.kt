@@ -45,6 +45,7 @@ import java.util.Date
 import java.util.Locale
 import com.neotv.app.model.MediaItem
 import com.neotv.app.model.WatchRecord
+import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.AccentEnd
 import com.neotv.app.theme.Background
@@ -254,7 +255,7 @@ fun LibraryScreen(
         ) },
                             focusColor = Color.White,
                             // 通栏行只轻微放大，9dp 溢出被 16dp Gutter 吸收
-                            focusScale = 1.02f,
+                            focusScale = TvFocus.SCALE_CONTROL,
                             modifier = Modifier.fillMaxWidth().height(if (record != null) 108.dp else 96.dp),
                         ) {
                             Row(
@@ -353,7 +354,7 @@ fun LibraryScreen(
                                 backgroundColor = AccentEnd,
                                 focusedBackgroundColor = Accent,
                                 focusColor = Color.White,
-                                focusScale = 1.06f,
+                                focusScale = TvFocus.SCALE_CARD,
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
                                     .padding(end = 14.dp)
