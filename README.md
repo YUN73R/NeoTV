@@ -67,6 +67,7 @@ NeoTV 是一个面向 **Android TV / 电视盒子** 的免费影视聚合应用�
 - **6 套主题配色**：主色 / 辅助色 / 背景统一由主题系统管理，切换后立即生效并本地保存。
 - **播放源管理**：展示 19 个内置聚合源；支持添加自定义 CMS 播放源。
 - **直播源管理**：多源列表（内置 + 自定义），添加时填写「名称 + 地址」，点选切换、长按删除。
+- **手机扫码填写**：「添加直播源」与「添加自定义播放源」弹窗均显示二维码与临时局域网地址，手机扫码后在浏览器粘贴长链接一键发送到电视并自动回填；电视端临时服务随弹窗关闭而停止，无需新增依赖或登录。
 - **检查更新**：从内置地址读取 `version.json`，发现新版本后在 App 内下载 APK 并调起安装，全程不打开浏览器（详见下方「发布与更新」）。
 - **关于**：版本信息与免责声明弹窗。
 - 所有文本输入均使用弹窗 / 明确输入态，列表滚动时不会误触键盘。
@@ -194,6 +195,8 @@ app/build/outputs/apk/release/neotv-<versionName>-<versionCode>.apk
 ```
 
 > 发布到 Release 时附件名统一改为 `app-release.apk`（与 `version.json` 的 `apkUrl` 末尾一致）。
+>
+> 正式包通过 `ndk.abiFilters` 仅打包 ARM 架构（`arm64-v8a` / `armeabi-v7a`），不包含 x86 / x86_64 原生库。
 
 > 说明：项目已在 `app/build.gradle.kts` 配置正式签名（`app/neotv-release.jks`，别名 `neotv`）。密钥文件和口令均**不进仓库**，打包前需在本机 `~/.gradle/gradle.properties`（或环境变量 `NEOTV_STORE_PASSWORD` / `NEOTV_KEY_PASSWORD`）配置：
 >
@@ -281,9 +284,9 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 
 ```json
 {
-  "versionCode": 2,
-  "versionName": "1.0.0",
-  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.2.0/app-release.apk",
   "changelog": "1. 本次更新内容\n2. 另一条更新内容"
 }
 ```
@@ -302,7 +305,7 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 ### 当前仓库的配置（GitHub 源 + Gitee 镜像）
 
 - **GitHub** `YUN73R/NeoTV` 是**源仓库**，维护代码、`version.json`；
-- **Gitee** `YUN73R/NeoTV` 是 GitHub 的**同步镜像**（会自动同步，不用单独维护）；
+- **Gitee** `YUN73R/NeoTV` 是 GitHub 的**同步镜像**（自动或手动同步；若未自动跟进，用 `~/.gitee_token` 直接 `git push https://gitee.com/YUN73R/NeoTV.git main` 并核对 tag）；
 - App 内置更新地址：`https://gitee.com/YUN73R/NeoTV/raw/main/version.json`（Gitee 国内可达）；
 - APK 放在 **Gitee Releases 附件**（标签 `v<versionName>`，文件名 `app-release.apk`），`version.json` 的 `apkUrl` 指向该直链。
 
@@ -319,13 +322,13 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 
 ### 发一个新版本的完整流程（照着勾）
 
-以发 **v1.1.0（versionCode=3）** 为例：
+以发 **v1.2.0（versionCode=3）** 为例：
 
 - [ ] **1. 改 APK 版本号** — 文件 `app/build.gradle.kts`（注意是 `app/` 目录下那个，不是根目录的）：
       ```kotlin
       defaultConfig {
           versionCode = 3        // 递增
-          versionName = "1.1.0"
+          versionName = "1.2.0"
       }
       ```
 
@@ -333,12 +336,12 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
       ```json
       {
         "versionCode": 3,
-        "versionName": "1.1.0",
-        "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.1.0/app-release.apk",
+        "versionName": "1.2.0",
+        "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.2.0/app-release.apk",
         "changelog": "1. 本次更新内容\n2. 另一条"
       }
       ```
-      ⚠️ `versionCode` 必须与第 1 步**相等**；`apkUrl` 里的 `v1.1.0` 就是第 4 步要建的 Release 标签。
+      ⚠️ `versionCode` 必须与第 1 步**相等**；`apkUrl` 里的 `v1.2.0` 就是第 4 步要建的 Release 标签。
 
 - [ ] **3. 打包** — 在项目根目录执行：
       ```bash
@@ -347,19 +350,20 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
       产物：`app/build/outputs/apk/release/neotv-<versionName>-<versionCode>.apk`（已签名，可直接安装）。
 
 - [ ] **4. 上传 APK 到 Gitee Release** — 网页操作 `https://gitee.com/YUN73R/NeoTV/releases`：
-      - 新建 Release，标签填 `v1.1.0`（与 `apkUrl` 一致）；
+      - 新建 Release，标签填 `v1.2.0`（与 `apkUrl` 一致）；
       - 附件上传第 3 步的产物，**文件名保持 `app-release.apk`**（与 `apkUrl` 末尾一致）。
       - 若是更新已有版本的包：先删旧附件再传新的。
 
 - [ ] **5. 推送到 GitHub** — 源仓库，Gitee 镜像会自动同步：
       ```bash
       git add app/build.gradle.kts version.json
-      git commit -m "release: v1.1.0"
+      git commit -m "release: v1.2.0"
       git push
       ```
       等片刻确认 `https://gitee.com/YUN73R/NeoTV/raw/main/version.json` 已同步为新内容。
+      > 若 Gitee 配置为「手动镜像」，需到 Gitee 仓库镜像管理点同步，或用 `~/.gitee_token` 直接 `git push https://gitee.com/YUN73R/NeoTV.git main`，并确认 tag `v<versionName>` 与 GitHub 一致。
 
-- [ ] **6. 验证** — 装旧版点「设置 → 检查更新」→ 应弹 v1.1.0 → 下载安装 → 装完后再检查应提示"已是最新版本"（不再循环）。
+- [ ] **6. 验证** — 装旧版点「设置 → 检查更新」→ 应弹 v1.2.0 → 下载安装 → 装完后再检查应提示"已是最新版本"（不再循环）。
 
 ### 版本号对照表（一眼看懂三者关系）
 
@@ -367,8 +371,8 @@ App 内置 UPDATE_INFO_URL（version.json 直链）
 | --- | --- | --- |
 | `app/build.gradle.kts` → `versionCode` | 3 | APK 装到用户手机后的真实版本 |
 | `version.json` → `versionCode` | 3 | App 判断有无新版的依据（**必须等于上一行**） |
-| `version.json` → `apkUrl` 标签 | `v1.1.0` | 决定去哪个 Release 下载 |
-| Gitee Release 标签 | `v1.1.0` | **必须等于上一行** |
+| `version.json` → `apkUrl` 标签 | `v1.2.0` | 决定去哪个 Release 下载 |
+| Gitee Release 标签 | `v1.2.0` | **必须等于上一行** |
 | Gitee Release 附件名 | `app-release.apk` | **必须等于 apkUrl 末尾的文件名** |
 
 > 装完后"是否还提示更新"的判断：`version.json.versionCode > 手机里 APK 的 versionCode`。
@@ -385,8 +389,8 @@ bash publish-release.sh gitee     # 发布到 Gitee Releases
 ```
 
 - 版本号、tag（`v<versionName>`）、更新说明都从 `version.json` 读取；
-- token 从 git 凭据读取（能 `git push` 就说明凭据有效），无需手填；
-- APK 从 `app/build/outputs/apk/release/neotv-*.apk` 自动探测；
+- APK 按 `version.json` 精确匹配 `app/build/outputs/apk/release/neotv-<versionName>-<versionCode>.apk`，再以 `app-release.apk` 上传；
+- GitHub token 从 git 凭据读取，Gitee token 从环境变量 `GITEE_TOKEN` 或 `~/.gitee_token` 读取；
 - 需能访问对应平台 API（`api.github.com` / `gitee.com/api/v5`）；网络不通时脚本会明确提示，不会静默失败。
 
 > Windows 上 `.sh` 脚本要用 **Git Bash** 运行；在 PowerShell 里直接 `.\publish-release.sh` 会弹出「选择应用打开」对话框。
