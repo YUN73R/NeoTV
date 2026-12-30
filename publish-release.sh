@@ -122,8 +122,10 @@ if [ "$PLATFORM" = "github" ]; then
   ASSETS=$("${CURL[@]}" -fsSL -K "$CFG" --max-time 30 "$API/$RID/assets")
   # GitHub 返回的是多行格式化 JSON，id 与 name 之间还夹着 node_id 等字段；
   # 先去掉换行与多余空格，再按「id → node_id → name」的固定顺序成对提取。
-  printf '%s' "$ASSETS" | tr -d '\r\n' | sed 's/[[:space:]]\{1,\}/ /g' \
-    | grep -o '"id": [0-9]*, "node_id": "[^"]*", "name": "[^"]*"' | while IFS= read -r line; do
+  {
+    printf '%s' "$ASSETS" | tr -d '\r\n' | sed 's/[[:space:]]\{1,\}/ /g' \
+      | grep -o '"id": [0-9]*, "node_id": "[^"]*", "name": "[^"]*"' || true
+  } | while IFS= read -r line; do
     aid=$(echo "$line" | sed -n 's/.*"id": \([0-9]*\).*/\1/p')
     aname=$(echo "$line" | sed -n 's/.*"name": "\([^"]*\)".*/\1/p')
     if [ "$aname" = "$APK_NAME" ]; then
