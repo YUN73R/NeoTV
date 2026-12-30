@@ -1,7 +1,11 @@
 package com.neotv.app.ui
 
 import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -41,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.neotv.app.focus.FocusBoundaryState
@@ -63,6 +68,10 @@ private class LongPressHold {
 private const val LONG_PRESS_MS = 480L
 /** 这段间隔内的再次按下视为长按产生的重复事件，不当成新的一次点击 */
 private const val REPEAT_DOWN_GUARD_MS = 300L
+
+/** 撞边轻抖：半周期时长与段数（最后一段回零归位，总时长约 340ms，不会无限抖） */
+private const val SHAKE_HALF_PERIOD_MS = 68
+private const val SHAKE_STEPS = 5
 
 /** 单个可聚焦项的交互态（聚焦/悬停/按下）：合并三条采集流，减少每个卡片启动的协程与状态对象 */
 private class InteractionFlags {
@@ -169,8 +178,41 @@ fun FocusableItem(
     val focusRequester = requester ?: internalRequester
     val interactionSource = remember { MutableInteractionSource() }
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     val longPressHold = remember { LongPressHold() }
     var hadFocus by remember { mutableStateOf(false) }
+
+    // 撞边抖动提示（对齐奇异果 TV）：越界方向键被消费时，沿对应轴做小幅度、高频的有限次轻抖，
+    // 抖完自动回零归位；按住连发时每轮结束后可再触发，松手即停。
+    // 动画值只在 graphicsLayer lambda 内读取，不触发重组、不改焦点、不影响点击。
+    val shakeX = remember { Animatable(0f) }
+    val shakeY = remember { Animatable(0f) }
+    val shakeToken = remember { Any() }
+    val lastShakeAt = remember { longArrayOf(0L) }
+    val shakeJob = remember { arrayOfNulls<Job>(1) }
+    fun playBoundaryShake(keyCode: Int) {
+        // 已在抖动中不重启，避免按住连发时相位反复重置
+        if (shakeJob[0]?.isActive == true) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastShakeAt[0] < SHAKE_HALF_PERIOD_MS * SHAKE_STEPS - 40L) return
+        lastShakeAt[0] = now
+        val horizontal = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        // 撞右/下边界先往左/上偏，撞左/上边界先往右/下偏
+        val sign = when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN -> -1f
+            else -> 1f
+        }
+        val amp = with(density) { 3.dp.toPx() }
+        shakeJob[0] = scope.launch {
+            val anim = if (horizontal) shakeX else shakeY
+            var dir = sign
+            for (step in 0 until SHAKE_STEPS) {
+                val target = if (step == SHAKE_STEPS - 1) 0f else dir * amp
+                anim.animateTo(target, tween(SHAKE_HALF_PERIOD_MS, easing = LinearEasing))
+                dir = -dir
+            }
+        }
+    }
 
     val flags = rememberInteractionFlags(interactionSource)
     val active = flags.focused || flags.hovered || flags.pressed
@@ -212,6 +254,8 @@ fun FocusableItem(
                 val s = scaleState.value
                 scaleX = s
                 scaleY = s
+                translationX = shakeX.value
+                translationY = shakeY.value
             }
             // 去掉 shadow() 光晕：RenderNode 阴影模糊是 TV 上焦点切换卡顿的最大来源。
             // 自定义边光用 drawBehind 多层路径叠出来，不走模糊阴影。
@@ -273,12 +317,22 @@ fun FocusableItem(
                         up = onUpKey != null || upFocus != null || !upBoundary,
                         down = onDownKey != null || downFocus != null || !downBoundary,
                     )
+                    FocusBoundaryState.registerShake(shakeToken) { keyCode -> playBoundaryShake(keyCode) }
                     onFocused()
                 } else {
                     // 失焦只取消计时；fired 要留到这次按键抬起，否则长按弹按钮后焦点转移，
                     // 同一次按键的 UP 会因 fired 被清掉而被当成短按，误进详情页
                     longPressHold.job?.cancel()
                     longPressHold.job = null
+                    FocusBoundaryState.unregisterShake(shakeToken)
+                    shakeJob[0]?.cancel()
+                    shakeJob[0] = null
+                    scope.launch {
+                        shakeX.stop()
+                        shakeY.stop()
+                        shakeX.snapTo(0f)
+                        shakeY.snapTo(0f)
+                    }
                     if (hadFocus) {
                         hadFocus = false
                         onLostFocus?.invoke()

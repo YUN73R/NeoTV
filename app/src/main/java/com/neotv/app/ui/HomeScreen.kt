@@ -460,6 +460,15 @@ fun HomeScreen(
             initialTarget = initialTarget,
             onSearch = onSearchClick,
             onRecommend = onRecommendClick,
+            onContentTabFocus = { title ->
+                // 频道条内左右移动（或从顶栏下移）获焦即切换 active 并滚到对应分类；
+                // 从下方内容区按上键回来时 focusInList 仍为 true，由 reportFocus 统一指回当前 active tab，
+                // 不因几何落点临时闪过的 tab 误切频道
+                if (!focusInList && activeTab != title) {
+                    onActiveTabChange(title)
+                    scrollToTab(title)
+                }
+            },
             onContentTabClick = { title ->
                 onActiveTabChange(title)
                 scrollToTab(title)
@@ -1101,6 +1110,7 @@ private fun HomeHeader(
     initialTarget: String?,
     onSearch: () -> Unit,
     onRecommend: () -> Unit,
+    onContentTabFocus: (String) -> Unit,
     onContentTabClick: (String) -> Unit,
     onLive: () -> Unit,
     onMusic: () -> Unit,
@@ -1291,10 +1301,13 @@ private fun HomeHeader(
                     isFocusTarget = initialTarget == "__tab_$title" ||
                         (initialTarget == null && title == "精选"),
                     leftBoundary = index == 0,
-                    rightBoundary = false,
+                    rightBoundary = index == contentTabs.lastIndex,
                     upBoundary = false,
                     downBoundary = false,
-                    onFocused = { onFocusChanged("__tab_$title") },
+                    onFocused = {
+                        onContentTabFocus(title)
+                        onFocusChanged("__tab_$title")
+                    },
                     onClick = { onContentTabClick(title) },
                     requester = if (selected) activeTabRequester else tabRequester,
                     shape = NovaDimens.ShapeControl,
