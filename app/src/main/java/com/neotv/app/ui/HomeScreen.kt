@@ -1461,10 +1461,9 @@ private fun HeroBanner(
 private fun HeroCard(item: MediaItem, active: Boolean) {
     val context = LocalContext.current
     // 记住图片请求：避免每次重组都重新 new ImageRequest.Builder（会反复做 header 校验与缓存 key 计算）
+    // 豆瓣请求头由全局 ImageLoader（NeoTVApplication）按域名统一注入
     val imageRequest = remember(context, item.posterUrl) {
         ImageRequest.Builder(context).data(item.posterUrl)
-            .addHeader("Referer", AppConfig.DOUBAN_REFERER)
-            .addHeader("User-Agent", AppConfig.UA)
             .crossfade(false)
             .build()
     }
@@ -1874,8 +1873,6 @@ fun Poster(url: String, contentScale: ContentScale) {
         val context = LocalContext.current
         val imageRequest = remember(context, url) {
             ImageRequest.Builder(context).data(url)
-                .addHeader("Referer", AppConfig.DOUBAN_REFERER)
-                .addHeader("User-Agent", AppConfig.UA)
                 .crossfade(false)
                 .build()
         }
