@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2.0",
-  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.2.0/app-release.apk",
-  "changelog": "1. 优化影视首页上下翻与迷你/全屏播放器切换流畅度，迷你条切歌背景改为渐隐渐显\n2. 优化详情页背景与卡片渐变，片库改为一行 6 张并修复筛选焦点顺序\n3. 设置页焦点缩放收紧；添加直播源与自定义播放源支持手机扫码填写\n4. 正式包仅保留 ARM 架构（arm64-v8a / armeabi-v7a），移除 x86 库"
+  "versionCode": 4,
+  "versionName": "1.3.0",
+  "apkUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.3.0/app-release.apk",
+  "changelog": "1. 新增冷启动一次性悬浮续播卡，三天有效，按 OK 直接续播\n2. 详情页固定信息区高度并锁定列表海报，消除背景闪烁与内容下挤\n3. 播放线路写入历史记录，续播沿用记住的线路；播放失败自动切换线路\n4. 播放器新增线路与睡眠定时弹窗、定时图标胶囊（开启时图标主题色）与到点自动暂停\n5. 返回首页/片库保持原滚动位置，修复频道条获焦切换与撞边轻抖提示"
 }
