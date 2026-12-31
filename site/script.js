@@ -42,17 +42,11 @@
     });
   });
 
-  /* ---------- 顶部导航滚动态 + 滚动进度条 ---------- */
+  /* ---------- 顶部导航滚动态 ---------- */
   var nav = doc.getElementById('nav');
-  var progressBar = doc.getElementById('scrollProgress');
 
   function onScroll() {
     if (nav) nav.classList.toggle('scrolled', window.scrollY > 8);
-    if (progressBar) {
-      var max = root.scrollHeight - window.innerHeight;
-      var p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
-      progressBar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
-    }
   }
 
   window.addEventListener('scroll', onScroll, { passive: true });
