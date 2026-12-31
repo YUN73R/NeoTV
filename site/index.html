@@ -34,6 +34,7 @@
       <nav class="nav-links" id="navLinks" aria-label="主导航">
         <a href="#features">功能特性</a>
         <a href="#adblock">去广告</a>
+        <a href="#tech">技术栈</a>
         <a href="#themes">主题</a>
         <a href="#changelog">更新日志</a>
         <a href="#faq">常见问题</a>
@@ -275,6 +276,131 @@
                   <span class="flow-val accent">2:08:47</span>
                 </div>
                 <div class="flow-bar"><span></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 技术栈 -->
+    <section class="section tech-section" id="tech">
+      <div class="container">
+        <div class="tech">
+          <div class="tech-copy reveal">
+            <span class="eyebrow">技术栈</span>
+            <h2>原生 Android TV<br>现代技术栈</h2>
+            <p>从播放内核到界面层全部用 Kotlin 原生实现，不为跨端折中，安装包只有约 12 MB。</p>
+
+            <ul class="tech-list">
+              <li>
+                <span class="tech-ico">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6L4 12l4.5 6M15.5 6L20 12l-4.5 6M13.5 4l-3 16"/></svg>
+                </span>
+                <div class="tech-item">
+                  <div class="tech-item-head">
+                    <h3>Kotlin + Coroutines</h3>
+                    <span class="tech-ver">Flow</span>
+                  </div>
+                  <p>协程与 Flow 驱动异步聚合、并发查询与状态管理，主线程零阻塞。</p>
+                </div>
+              </li>
+              <li>
+                <span class="tech-ico">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2.5"/><path d="M8 21h8M12 17v4M8 10.5l2.5 2.5L8 15.5M13 15.5h3"/></svg>
+                </span>
+                <div class="tech-item">
+                  <div class="tech-item-head">
+                    <h3>Jetpack Compose for TV</h3>
+                    <span class="tech-ver">BOM 2025.05</span>
+                  </div>
+                  <p>声明式界面配合 tv-material，方向键与焦点体系逐页精细适配。</p>
+                </div>
+              </li>
+              <li>
+                <span class="tech-ico">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg>
+                </span>
+                <div class="tech-item">
+                  <div class="tech-item-head">
+                    <h3>Media3 ExoPlayer</h3>
+                    <span class="tech-ver">1.9.0</span>
+                  </div>
+                  <p>HLS 点播与直播播放内核，自定义数据源在播放列表层直接剔除广告分片。</p>
+                </div>
+              </li>
+              <li>
+                <span class="tech-ico">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
+                </span>
+                <div class="tech-item">
+                  <div class="tech-item-head">
+                    <h3>OkHttp · Gson · Coil</h3>
+                    <span class="tech-ver">4.12 / 2.11 / 2.6</span>
+                  </div>
+                  <p>多源接口并发请求、自定义反序列化，以及带 Referer 的豆瓣海报加载。</p>
+                </div>
+              </li>
+              <li>
+                <span class="tech-ico">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2.5"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></svg>
+                </span>
+                <div class="tech-item">
+                  <div class="tech-item-head">
+                    <h3>Android 7.0+ · 仅 ARM</h3>
+                    <span class="tech-ver">API 24 – 35</span>
+                  </div>
+                  <p>只打包 arm64-v8a 与 armeabi-v7a，兼容老电视盒子，体积更小。</p>
+                </div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="tech-visual reveal">
+            <div class="stack-scene" aria-hidden="true">
+              <div class="stack-aura"></div>
+              <div class="stack-stage">
+                <div class="stack-floor"></div>
+
+                <!-- 卫星节点 -->
+                <div class="stack-chip chip-okhttp" style="--x:-252px;--y:64px;--z:26px;--d:0s;--rot:-14deg;--len:200px">
+                  <i class="chip-line"></i><span>OKHTTP</span>
+                </div>
+                <div class="stack-chip chip-gson" style="--x:248px;--y:112px;--z:10px;--d:.8s;--rot:-156deg;--len:210px">
+                  <i class="chip-line"></i><span>GSON</span>
+                </div>
+                <div class="stack-chip chip-coil" style="--x:-214px;--y:-152px;--z:4px;--d:1.4s;--rot:35deg;--len:205px">
+                  <i class="chip-line"></i><span>COIL</span>
+                </div>
+                <div class="stack-chip chip-flow" style="--x:236px;--y:-136px;--z:42px;--d:.4s;--rot:151deg;--len:205px">
+                  <i class="chip-line"></i><span>FLOW</span>
+                </div>
+
+                <!-- 堆栈层 -->
+                <div class="stack-layer layer-os" style="--w:452px;--z:0px;--d:0s">
+                  <span>ANDROID 7.0+</span>
+                </div>
+                <div class="stack-layer layer-kt" style="--w:402px;--z:36px;--d:.9s">
+                  <span>KOTLIN · COROUTINES</span>
+                </div>
+                <div class="stack-layer layer-ui" style="--w:352px;--z:74px;--d:1.3s">
+                  <span>COMPOSE FOR TV</span>
+                </div>
+                <div class="stack-layer layer-m3" style="--w:310px;--z:112px;--d:.2s">
+                  <span>MEDIA3 · HLS</span>
+                </div>
+
+                <div class="stack-core">
+                  <span class="core-edge"></span>
+                  <span class="core-edge"></span>
+                  <span class="core-edge"></span>
+                  <span class="core-edge"></span>
+                  <span class="core-edge"></span>
+                  <span class="core-edge"></span>
+                  <img src="assets/icon.png" alt="" width="58" height="58">
+                  <b>NeoTV</b>
+                  <small>APP CORE</small>
+                </div>
               </div>
             </div>
           </div>
@@ -532,6 +658,7 @@
         </div>
         <div class="footer-col">
           <h4>资源</h4>
+          <a href="#tech">技术栈</a>
           <a href="#features">功能特性</a>
           <a href="#changelog">更新日志</a>
           <a href="https://github.com/YUN73R/NeoTV/blob/main/README.md" target="_blank" rel="noopener">使用文档</a>

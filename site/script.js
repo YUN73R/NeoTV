@@ -228,6 +228,54 @@
         kickHeroGlow();
       });
     }
+    /* 技术栈 3D 堆栈随光标轻微转动 */
+    var stackScene = doc.querySelector('.stack-scene');
+
+    if (stackScene) {
+      var stackRaf = null;
+      var stackCur = { x: 0, y: 0 };
+      var stackTarget = { x: 0, y: 0 };
+
+      function applyStackTilt() {
+        stackScene.style.setProperty('--tiltx', stackCur.x.toFixed(2) + 'deg');
+        stackScene.style.setProperty('--tilty', stackCur.y.toFixed(2) + 'deg');
+      }
+
+      function stepStackTilt() {
+        var dx = stackTarget.x - stackCur.x;
+        var dy = stackTarget.y - stackCur.y;
+        if (Math.abs(dx) < 0.03 && Math.abs(dy) < 0.03) {
+          stackCur.x = stackTarget.x;
+          stackCur.y = stackTarget.y;
+          applyStackTilt();
+          stackRaf = null;
+          return;
+        }
+        stackCur.x += dx * 0.14;
+        stackCur.y += dy * 0.14;
+        applyStackTilt();
+        stackRaf = requestAnimationFrame(stepStackTilt);
+      }
+
+      function kickStackTilt() {
+        if (!stackRaf) stackRaf = requestAnimationFrame(stepStackTilt);
+      }
+
+      stackScene.addEventListener('pointermove', function (e) {
+        var r = stackScene.getBoundingClientRect();
+        var nx = (e.clientX - r.left) / r.width - 0.5;
+        var ny = (e.clientY - r.top) / r.height - 0.5;
+        stackTarget.x = ny * -9;
+        stackTarget.y = nx * 10;
+        kickStackTilt();
+      });
+
+      stackScene.addEventListener('pointerleave', function () {
+        stackTarget.x = 0;
+        stackTarget.y = 0;
+        kickStackTilt();
+      });
+    }
   }
 
   /* ---------- 年份 ---------- */
