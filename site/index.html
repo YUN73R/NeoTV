@@ -6,15 +6,110 @@
   <title>NeoTV — 极简视界，精彩无限｜Android TV 影视与音乐应用</title>
   <meta name="description" content="NeoTV 是基于 Kotlin + Jetpack Compose 原生开发的 Android TV 影视与音乐应用：多源影视聚合、电视直播、音乐、六套主题配色、HLS 广告分片过滤，完整适配电视遥控器。">
   <meta name="keywords" content="NeoTV,Android TV,电视盒子,影视聚合,电视直播,音乐,Jetpack Compose,开源">
+  <meta name="robots" content="index,follow">
+  <link rel="canonical" href="https://neotvapp.netlify.app/">
   <meta name="theme-color" content="#0C0A19">
+  <meta property="og:site_name" content="NeoTV">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:url" content="https://neotvapp.netlify.app/">
   <meta property="og:title" content="NeoTV — 极简视界，精彩无限">
   <meta property="og:description" content="面向 Android TV / 电视盒子的极简影视与音乐应用：多源聚合、电视直播、音乐、HLS 去广告。">
   <meta property="og:type" content="website">
-  <meta property="og:image" content="assets/splash.png">
+  <meta property="og:image" content="https://neotvapp.netlify.app/assets/og-cover.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="NeoTV 官网封面：极简视界，精彩无限">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="NeoTV — 极简视界，精彩无限">
+  <meta name="twitter:description" content="面向 Android TV / 电视盒子的极简影视与音乐应用：多源聚合、电视直播、音乐、HLS 去广告。">
+  <meta name="twitter:image" content="https://neotvapp.netlify.app/assets/og-cover.jpg">
   <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="apple-touch-icon" href="assets/icon.png">
   <link rel="stylesheet" href="style.css">
   <script>document.documentElement.classList.add('js');</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://neotvapp.netlify.app/#website",
+        "name": "NeoTV",
+        "url": "https://neotvapp.netlify.app/",
+        "description": "NeoTV 是基于 Kotlin + Jetpack Compose 原生开发的 Android TV 影视与音乐应用：多源影视聚合、电视直播、音乐、六套主题配色、HLS 广告分片过滤，完整适配电视遥控器。",
+        "inLanguage": "zh-CN"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://neotvapp.netlify.app/#app",
+        "name": "NeoTV",
+        "url": "https://neotvapp.netlify.app/",
+        "image": "https://neotvapp.netlify.app/assets/icon.png",
+        "description": "面向 Android TV / 电视盒子的极简影视与音乐应用：多源聚合、电视直播、音乐、HLS 去广告。",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "Android 7.0+",
+        "softwareVersion": "1.4.0",
+        "downloadUrl": "https://gitee.com/YUN73R/NeoTV/releases/download/v1.4.0/app-release.apk",
+        "license": "https://github.com/YUN73R/NeoTV/blob/main/LICENSE",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "CNY"
+        },
+        "sameAs": [
+          "https://github.com/YUN73R/NeoTV",
+          "https://gitee.com/YUN73R/NeoTV"
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://neotvapp.netlify.app/#faq",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "NeoTV 收费吗？有广告或会员吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "NeoTV 永久免费并开源（MIT 协议），没有会员、登录或应用内广告。影视与音乐内容来自公开网络接口，应用本身不存储、不上传、不分发任何视频文件。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "支持哪些设备？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "任何运行 Android 7.0 及以上、具备 ARM 处理器（arm64-v8a / armeabi-v7a）的 Android TV、电视盒子或智能电视。界面与交互针对遥控器方向键设计，不提供触屏版布局；不包含 x86 架构库。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "搜索不到影片或没有播放源怎么办？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "NeoTV 不内置任何测试流。全部聚合源都未匹配到时，详情页会明确提示「未匹配到可用片源」。你可以在「设置 → 播放源管理」里添加自定义 CMS 播放源，支持手机扫码填写长地址。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "去广告功能是怎么实现的？会影响播放吗？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "播放器在数据源层读取点播 HLS 播放列表（m3u8）文本，按两条保守规则剔除插播的独立广告分片后再交给播放器。起播与拖动不会增加额外请求；仅处理含 EXT-X-ENDLIST 的点播列表，直播与 master 列表不受影响。极少数旧历史进度可能因广告被剔除而偏移最多几十秒。"
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "如何更新到新版本？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "在 App 内进入「设置 → 检查更新」即可下载并安装新版本（全程不打开浏览器）；也可以在本页下载最新 APK 覆盖安装，数据不会丢失。"
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
 </head>
 <body data-theme="purple">
 
