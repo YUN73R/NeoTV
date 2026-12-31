@@ -129,6 +129,7 @@ fun SettingsScreen(
     var initialFocusArmed by remember { mutableStateOf(true) }
     // 关于我们 / 检查更新：弹层状态（留在页面内，返回键优先关弹层）
     var showAbout by remember { mutableStateOf(false) }
+    var showDiag by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateTag by remember { mutableStateOf<String?>(null) }
     var updateDownloadUrl by remember { mutableStateOf("") }
@@ -138,6 +139,7 @@ fun SettingsScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     val aboutCardRequester = remember { FocusRequester() }
     val updateCardRequester = remember { FocusRequester() }
+    val diagCardRequester = remember { FocusRequester() }
     // 弹窗关闭后把焦点还给触发它的按钮
     val anchorRequester = remember { FocusRequester() }
     val m3uRequester = remember { FocusRequester() }
@@ -163,6 +165,10 @@ fun SettingsScreen(
             showAbout -> {
                 showAbout = false
                 restoreFocus(aboutCardRequester)
+            }
+            showDiag -> {
+                showDiag = false
+                restoreFocus(diagCardRequester)
             }
             updateTag != null -> {
                 updateTag = null
@@ -663,7 +669,44 @@ fun SettingsScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("关于", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(10.dp))
-                    Text("版本信息 · 检查更新 · 开源声明", color = TextSecondary, fontSize = 12.5.sp)
+                    Text("网络诊断 · 检查更新 · 开源声明", color = TextSecondary, fontSize = 12.5.sp)
+                }
+            }
+            item(key = "__network_diag__") {
+                FocusableItem(
+                    isFocusTarget = false,
+                    leftBoundary = true, rightBoundary = true, upBoundary = false, downBoundary = false,
+                    onFocused = { initialFocusArmed = false }, onClick = { showDiag = true },
+                    requester = diagCardRequester,
+                    shape = NovaDimens.ShapeCard, backgroundColor = Surface.copy(alpha = 0.5f),
+                    focusedBackgroundColor = SurfaceLight.copy(alpha = 0.5f), focusColor = Color.White,
+                    restingBorder = remember { Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.20f),
+                        Accent.copy(alpha = 0.20f),
+                        Color.White.copy(alpha = 0.08f),
+                    )
+                ) },
+                    focusScale = TvFocus.SCALE_WIDE,
+                    modifier = Modifier.fillMaxWidth().height(64.dp),
+                ) { active ->
+                    Row(
+                        Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("网络诊断", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "检测豆瓣接口、播放源与直播源连通性 · 清理图片缓存",
+                                color = TextSecondary, fontSize = 12.sp,
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            if (active) "按确认键检测" else "检测",
+                            color = if (active) Color.White else TextSecondary, fontSize = 12.5.sp,
+                        )
+                    }
                 }
             }
             item(key = "__check_update__") {
@@ -776,6 +819,17 @@ fun SettingsScreen(
                 onClose = {
                     showAbout = false
                     scope.launch { delay(60); runCatching { aboutCardRequester.requestFocus() } }
+                },
+            )
+        }
+        // 网络诊断弹层
+        if (showDiag) {
+            NetworkDiagDialog(
+                sources = sources,
+                m3uUrl = m3uUrl,
+                onClose = {
+                    showDiag = false
+                    scope.launch { delay(60); runCatching { diagCardRequester.requestFocus() } }
                 },
             )
         }

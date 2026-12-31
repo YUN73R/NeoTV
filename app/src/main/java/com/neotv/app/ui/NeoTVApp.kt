@@ -425,6 +425,8 @@ fun NeoTVApp(
             LibraryScreen(
                 title = "观看历史", items = records.map { it.item }, emptyText = "还没有观看记录",
                 records = records,
+                watchMonthMs = remember(historyVersion) { store.watchMonthMs() },
+                watchTotalMs = remember(historyVersion) { store.watchTotalMs() },
                 onItemClick = { item ->
                     val record = records.firstOrNull { it.item.id == item.id }
                     if (record?.canResume == true) {
@@ -558,6 +560,12 @@ fun NeoTVApp(
                     ep?.let { PlayerLine("${src.name} · ${it.name}", it) }
                 }.distinctBy { it.episode.url }
             }
+            // 当前播放线路所属源的全集列表：选集面板与连播用（按当前剧集地址定位源，找不到时退回首个可用源）
+            val playerEpisodes = remember(detail, current.item.id, current.episode.url) {
+                val d = detail?.takeIf { it.item.id == current.item.id } ?: return@remember emptyList()
+                d.sources.firstOrNull { src -> src.episodes.any { it.url == current.episode.url } }?.episodes
+                    ?: d.sources.firstOrNull { it.available }?.episodes.orEmpty()
+            }
             PlayerScreen(
                 item = current.item, title = current.episode.name,
                 liveMode = current.fromLive,
@@ -592,6 +600,30 @@ fun NeoTVApp(
                         historyVersion++
                     }
                 },
+                preferredSpeed = remember(current.item.id) { store.playbackSpeedFor(current.item.id) },
+                onSpeedChanged = { speed -> store.savePlaybackSpeed(current.item.id, speed) },
+                initialPictureRatio = store.pictureRatio,
+                onPictureRatioChanged = { ratio -> store.pictureRatio = ratio },
+                preferredSkipIntroSec = remember(current.item.id) { store.skipIntroSecFor(current.item.id) },
+                preferredSkipOutroSec = remember(current.item.id) { store.skipOutroSecFor(current.item.id) },
+                onSkipIntroChanged = { sec -> store.saveSkipIntroSec(current.item.id, sec) },
+                onSkipOutroChanged = { sec -> store.saveSkipOutroSec(current.item.id, sec) },
+                onWatchTime = { ms ->
+                    if (!current.fromLive) {
+                        store.addWatchTime(ms)
+                        historyVersion++
+                    }
+                },
+                episodes = playerEpisodes,
+                onEpisodeChanged = { ep ->
+                    lastPlayEpisode = ep
+                    go(current.copy(
+                        item = current.item.copy(sourceUrl = ep.url),
+                        episode = ep,
+                    ))
+                },
+                preferredPlayMode = remember(current.item.id) { store.playMode },
+                onPlayModeChanged = { mode -> store.playMode = mode },
                 onBack = {
                     if (current.fromLive) go(Route.Live)
                     else openDetail(current.item, current.detailFrom)

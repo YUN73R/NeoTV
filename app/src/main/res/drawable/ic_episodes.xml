@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <!-- 选集：用户提供 SVG 原路径原样转换（列表 + 播放三角） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M486.496 198.976h408.48a51.008 51.008 0 1 1 0 101.984H486.496a51.008 51.008 0 0 1 0-101.984z m-357.472 306.24h765.824a51.008 51.008 0 1 1 0 101.984H129.024a51.008 51.008 0 1 1 0-101.984z m0 306.368h765.824a51.008 51.008 0 1 1 0 101.984H129.024a51.008 51.008 0 1 1 0-101.984zM307.808 205.792a51.008 51.008 0 0 1 0 88.384l-152.992 88.384a51.008 51.008 0 0 1-76.544-44.192V161.6a51.008 51.008 0 0 1 76.544-44.352z" />
+</vector>

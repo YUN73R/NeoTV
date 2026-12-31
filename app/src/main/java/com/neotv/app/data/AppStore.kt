@@ -219,6 +219,72 @@ class AppStore(context: Context) {
         searchHistory = list.take(12)
     }
 
+    // ---- 播放偏好：按影片记住上次倍速（1.0x 不记忆，恢复默认）----
+    fun playbackSpeedFor(itemId: String): Float? =
+        sp.getFloat("${KEY_SPEED_PREFIX}$itemId", 0f).takeIf { it > 0f }
+
+    fun savePlaybackSpeed(itemId: String, speed: Float) {
+        val key = "$KEY_SPEED_PREFIX$itemId"
+        if (speed == 1f) sp.edit().remove(key).apply()
+        else sp.edit().putFloat(key, speed).apply()
+    }
+
+    /** 画面比例偏好（全局记忆）：fit / 4:3 / 16:9 / fill */
+    var pictureRatio: String
+        get() = sp.getString(KEY_PICTURE_RATIO, "fit").orEmpty().ifBlank { "fit" }
+        set(value) = sp.edit().putString(KEY_PICTURE_RATIO, value).apply()
+
+    /** 连播模式偏好（全局记忆）：next 连播 / loop 循环 / stop 播完当前退出 */
+    var playMode: String
+        get() = sp.getString(KEY_PLAY_MODE, "next").orEmpty().ifBlank { "next" }
+        set(value) = sp.edit().putString(KEY_PLAY_MODE, value).apply()
+
+    // ---- 播放偏好：按影片记住跳过片头 / 片尾秒数（0 = 关闭，不写入）----
+    fun skipIntroSecFor(itemId: String): Int =
+        sp.getInt("$KEY_SKIP_INTRO_PREFIX$itemId", 0).coerceAtLeast(0)
+
+    fun skipOutroSecFor(itemId: String): Int =
+        sp.getInt("$KEY_SKIP_OUTRO_PREFIX$itemId", 0).coerceAtLeast(0)
+
+    fun saveSkipIntroSec(itemId: String, seconds: Int) {
+        val key = "$KEY_SKIP_INTRO_PREFIX$itemId"
+        if (seconds <= 0) sp.edit().remove(key).apply()
+        else sp.edit().putInt(key, seconds).apply()
+    }
+
+    fun saveSkipOutroSec(itemId: String, seconds: Int) {
+        val key = "$KEY_SKIP_OUTRO_PREFIX$itemId"
+        if (seconds <= 0) sp.edit().remove(key).apply()
+        else sp.edit().putInt(key, seconds).apply()
+    }
+
+    // ---- 观看时长统计（仅点播真实播放时累计）----
+    /** 本月已看时长（毫秒）；跨月自动视为 0，等下次播放时重新累计 */
+    fun watchMonthMs(): Long {
+        val monthKey = currentMonthKey()
+        if (sp.getString(KEY_WATCH_MONTH, "") != monthKey) return 0L
+        return sp.getLong(KEY_WATCH_MONTH_MS, 0L)
+    }
+
+    fun watchTotalMs(): Long = sp.getLong(KEY_WATCH_TOTAL_MS, 0L)
+
+    fun addWatchTime(deltaMs: Long) {
+        if (deltaMs <= 0L) return
+        val monthKey = currentMonthKey()
+        val editor = sp.edit()
+        if (sp.getString(KEY_WATCH_MONTH, "") != monthKey) {
+            editor.putString(KEY_WATCH_MONTH, monthKey)
+            editor.putLong(KEY_WATCH_MONTH_MS, deltaMs)
+        } else {
+            editor.putLong(KEY_WATCH_MONTH_MS, sp.getLong(KEY_WATCH_MONTH_MS, 0L) + deltaMs)
+        }
+        editor.putLong(KEY_WATCH_TOTAL_MS, sp.getLong(KEY_WATCH_TOTAL_MS, 0L) + deltaMs)
+        editor.apply()
+    }
+
+    private fun currentMonthKey(): String =
+        java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(java.util.Date())
+
     // ---- 音乐收藏 ----
     var musicFavorites: List<MusicTrack>
         get() = musicFavoritesCache
@@ -357,6 +423,14 @@ class AppStore(context: Context) {
         private const val KEY_MUSIC_POSITION = "music_position"
         private const val KEY_MUSIC_DURATION = "music_duration"
         private const val KEY_MUSIC_PLAYING = "music_playing"
+        private const val KEY_SPEED_PREFIX = "playback_speed_"
+        private const val KEY_PICTURE_RATIO = "picture_ratio"
+        private const val KEY_PLAY_MODE = "play_mode"
+        private const val KEY_SKIP_INTRO_PREFIX = "skip_intro_"
+        private const val KEY_SKIP_OUTRO_PREFIX = "skip_outro_"
+        private const val KEY_WATCH_MONTH = "watch_month"
+        private const val KEY_WATCH_MONTH_MS = "watch_month_ms"
+        private const val KEY_WATCH_TOTAL_MS = "watch_total_ms"
     }
 }
 

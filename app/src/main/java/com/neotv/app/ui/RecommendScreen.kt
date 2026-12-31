@@ -141,6 +141,17 @@ fun RecommendScreen(
     val density = LocalDensity.current
     val topThresholdPx = with(density) { 80.dp.toPx() }
     val categoryRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val luckyRequester = remember { FocusRequester() }
+    // 片库盲盒：从当前筛选结果里随机开一部，尽量避免连续两次抽到同一部
+    var lastLuckyId by remember { mutableStateOf<String?>(null) }
+    val onLuckyClick: (() -> Unit)? = if (!state.loading && state.items.isNotEmpty()) {
+        {
+            val pool = state.items.filter { it.id != lastLuckyId }.ifEmpty { state.items }
+            val pick = pool.random()
+            lastLuckyId = pick.id
+            onItemClick(pick)
+        }
+    } else null
     // 纵向跟随居中：单独按动带缓动，按住连发瞬时紧跟焦点，不卡顿也不掉出视口
     val focusCentering = rememberFocusCentering()
 
@@ -362,6 +373,8 @@ fun RecommendScreen(
                         years = years,
                         sorts = sorts,
                         categoryRequesters = categoryRequesters,
+                        luckyRequester = luckyRequester,
+                        onLuckyClick = onLuckyClick,
                         onFocusChanged = reportFocus,
                         onTopUp = { scrollGridToTop() },
                         onDownToGrid = { requestCardFocus(0) },
@@ -481,6 +494,9 @@ private fun RecommendFilterPanel(
     years: List<String>,
     sorts: List<RecommendSort>,
     categoryRequesters: MutableMap<String, FocusRequester>,
+    luckyRequester: FocusRequester?,
+    /** 片库盲盒入口：列表就绪后非空；加载中 / 空结果时隐藏按钮 */
+    onLuckyClick: (() -> Unit)?,
     onFocusChanged: (String) -> Unit,
     onTopUp: () -> Unit,
     onDownToGrid: () -> Unit,
@@ -506,6 +522,16 @@ private fun RecommendFilterPanel(
     // 仍与实际附加的节点一一对应，避免重建数组造成旧引用请求焦点失败。
     val rowRequesters = remember { mutableMapOf<Pair<Int, Int>, FocusRequester>() }
     val rowListStates = remember { List(4) { LazyListState() } }
+
+    // 从详情返回且上次停在「手气不错」时，显式把焦点收回到盲盒按钮：
+    // 仅靠 isFocusTarget 的延迟请求会被首帧系统默认焦点（分类首个胶囊）触发的
+    // initialFocusArmed=false 取消掉
+    LaunchedEffect(initialTarget) {
+        if (initialTarget == "rec_lucky" && onLuckyClick != null) {
+            delay(150)
+            runCatching { luckyRequester?.requestFocus() }
+        }
+    }
 
     /** fromRow=-1 表示分类行；delta=-1 向上、+1 向下 */
     fun moveVertical(fromRow: Int, fromIndex: Int, delta: Int) {
@@ -542,11 +568,15 @@ private fun RecommendFilterPanel(
                     isFocusTarget = initialFocusArmed &&
                         (initialTarget == focusKey || (initialTarget == null && index == 0)),
                     leftBoundary = index == 0,
-                    rightBoundary = index == RecommendCategory.entries.lastIndex,
+                    // 有盲盒按钮时，最后一个分类右移把焦点交给「手气不错」
+                    rightBoundary = index == RecommendCategory.entries.lastIndex && onLuckyClick == null,
                     upBoundary = true,
                     downBoundary = false,
                     // 已是最顶行但页面未滚到顶时，再按上键把整页平滑滚回顶部
                     onUpKey = onTopUp,
+                    onRightKey = if (index == RecommendCategory.entries.lastIndex && onLuckyClick != null) {
+                        { runCatching { luckyRequester?.requestFocus() } }
+                    } else null,
                     onDownKey = { moveVertical(-1, index, 1) },
                     onFocused = { onFocusChanged(focusKey) },
                     onClick = { onCategorySelect(category.id) },
@@ -578,6 +608,52 @@ private fun RecommendFilterPanel(
                 color = TextSecondary.copy(alpha = 0.65f), fontSize = 10.5.sp,
                 maxLines = 1, softWrap = false,
             )
+            // 片库盲盒入口：随机开一部；末位分类右移进入，左/下键回到当前分类
+            if (onLuckyClick != null) {
+                Spacer(Modifier.width(12.dp))
+                FocusableItem(
+                    isFocusTarget = initialFocusArmed && initialTarget == "rec_lucky",
+                    leftBoundary = false,
+                    rightBoundary = true,
+                    upBoundary = true,
+                    downBoundary = false,
+                    onLeftKey = {
+                        runCatching { categoryRequesters[state.categoryId]?.requestFocus() }
+                    },
+                    onDownKey = {
+                        runCatching { categoryRequesters[state.categoryId]?.requestFocus() }
+                    },
+                    onFocused = { onFocusChanged("rec_lucky") },
+                    onClick = onLuckyClick,
+                    requester = luckyRequester,
+                    shape = NovaDimens.ShapeControl,
+                    backgroundColor = Accent.copy(alpha = 0.16f),
+                    focusedBackgroundColor = Accent,
+                    focusColor = Color.White,
+                    restingBorder = remember {
+                        Brush.linearGradient(
+                            listOf(
+                                Accent.copy(alpha = 0.72f),
+                                Color.White.copy(alpha = 0.28f),
+                                Accent.copy(alpha = 0.52f),
+                            )
+                        )
+                    },
+                    modifier = Modifier.height(32.dp),
+                ) { active ->
+                    Box(
+                        Modifier.fillMaxHeight().padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "手气不错",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
         }
 
         RecommendFilterRow(

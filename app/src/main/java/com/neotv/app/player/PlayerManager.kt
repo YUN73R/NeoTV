@@ -29,7 +29,9 @@ class PlayerManager(context: Context) {
         // 否则 Media3 默认会拒绝这类降级跳转，导致虎牙等直播源报 302 播不了
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-        val dataSourceFactory = DefaultDataSource.Factory(context.applicationContext, httpFactory)
+        val dataSourceFactory = AdFilteringDataSource.Factory(
+            DefaultDataSource.Factory(context.applicationContext, httpFactory)
+        )
         ExoPlayer.Builder(context.applicationContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(

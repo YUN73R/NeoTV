@@ -70,6 +70,10 @@ fun LibraryScreen(
     emptyText: String,
     /** 历史页传入，用于展示观看时间与播放进度；收藏页留空 */
     records: List<WatchRecord> = emptyList(),
+    /** 本月已看时长（毫秒），仅历史页传入 */
+    watchMonthMs: Long = 0L,
+    /** 累计观看时长（毫秒），仅历史页传入 */
+    watchTotalMs: Long = 0L,
     onItemClick: (MediaItem) -> Unit,
     onBack: () -> Unit,
     onClear: (() -> Unit)? = null,
@@ -149,8 +153,9 @@ fun LibraryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "__header__") {
+                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                 Row(
-                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.width(4.dp).height(22.dp).clip(RoundedCornerShape(2.dp)).background(Accent))
@@ -201,6 +206,30 @@ fun LibraryScreen(
                             }
                         }
                     }
+                }
+                // 历史页观影小结：本月已看 / 最常看类型 / 累计观看（本地统计，不抢焦点）
+                if (records.isNotEmpty()) {
+                    val summary = remember(records, watchMonthMs, watchTotalMs) {
+                        buildWatchSummary(records, watchMonthMs, watchTotalMs)
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.width(2.dp).height(11.dp)
+                                .clip(RoundedCornerShape(1.dp)).background(Accent.copy(alpha = 0.9f)),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            summary,
+                            color = TextSecondary.copy(alpha = 0.92f),
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 }
             }
 
@@ -383,6 +412,48 @@ fun LibraryScreen(
 
 private fun formatWatchTime(timestampMs: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(timestampMs))
+
+/** 历史页观影小结文案：本月已看 / 最常看类型 / 累计观看 */
+private fun buildWatchSummary(
+    records: List<WatchRecord>,
+    watchMonthMs: Long,
+    watchTotalMs: Long,
+): String {
+    val genreCounts = LinkedHashMap<String, Int>()
+    records.forEach { rec ->
+        rec.item.genres.split('/', '·', ',', '，', '、').forEach { raw ->
+            val genre = raw.trim()
+            if (genre.isNotEmpty()) genreCounts[genre] = (genreCounts[genre] ?: 0) + 1
+        }
+    }
+    val topGenre = genreCounts.entries.maxByOrNull { it.value }?.key
+    return buildString {
+        append("本月已看 ")
+        append(formatWatchDuration(watchMonthMs))
+        if (topGenre != null) {
+            append("  ·  最常看 ")
+            append(topGenre)
+        }
+        if (watchTotalMs > 0L) {
+            append("  ·  累计观看 ")
+            append(formatWatchDuration(watchTotalMs))
+        }
+    }
+}
+
+private fun formatWatchDuration(ms: Long): String {
+    if (ms <= 0L) return "0 分钟"
+    val totalMinutes = ms / 60_000
+    return when {
+        totalMinutes < 1 -> "不足 1 分钟"
+        totalMinutes < 60 -> "$totalMinutes 分钟"
+        else -> {
+            val hours = totalMinutes / 60
+            val minutes = totalMinutes % 60
+            if (minutes == 0L) "$hours 小时" else "$hours 小时 $minutes 分钟"
+        }
+    }
+}
 
 private fun formatClock(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)

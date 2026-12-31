@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -102,8 +103,27 @@ import kotlinx.coroutines.delay
 /** 播放中可切换的一条线路：源名 + 对应剧集地址 */
 data class PlayerLine(val label: String, val episode: Episode)
 
-/** 播放器内的浮层面板：线路与睡眠定时共用同一套打开/返回/焦点归位机制 */
-private enum class PlayerPanel { Line, Sleep }
+/** 播放器内的浮层面板：线路、选集、睡眠定时、画面比例与跳过片头片尾共用同一套打开/返回/焦点归位机制 */
+private enum class PlayerPanel { Line, Episodes, Sleep, Ratio, Skip }
+
+/** 连播模式：连播（播完自动下一集）/ 循环（重播当前集）/ 播完当前（结束即退出播放器） */
+private enum class PlayerPlayMode(val id: String, val label: String, val iconRes: Int) {
+    Next("next", "连播", R.drawable.ic_play_mode_next),
+    Loop("loop", "循环", R.drawable.ic_play_mode_loop),
+    Stop("stop", "播完当前", R.drawable.ic_play_mode_stop);
+
+    companion object {
+        fun fromId(id: String): PlayerPlayMode = entries.firstOrNull { it.id == id } ?: Next
+    }
+}
+
+/** 画面比例选项：id 持久化到偏好，label 用于胶囊与弹窗 */
+private val PictureRatioOptions = listOf(
+    "fit" to "自动",
+    "4:3" to "4:3",
+    "16:9" to "16:9",
+    "fill" to "铺满",
+)
 
 /**
  * TV 播放器（极光TV 风格）：
@@ -134,6 +154,32 @@ fun PlayerScreen(
     switchLines: List<PlayerLine> = emptyList(),
     /** 线路切换回调：通知外层同步更新当前剧集与进度 key */
     onLineChanged: (Episode) -> Unit = {},
+    /** 上次为该影片记住的倍速（null 表示默认 1.0x） */
+    preferredSpeed: Float? = null,
+    /** 倍速切换回调（外层按影片记忆偏好） */
+    onSpeedChanged: (Float) -> Unit = {},
+    /** 本次播放使用的画面比例（fit / 4:3 / 16:9 / fill） */
+    initialPictureRatio: String = "fit",
+    /** 画面比例切换回调（全局记忆） */
+    onPictureRatioChanged: (String) -> Unit = {},
+    /** 上次为该影片记住的跳过片头秒数（0 = 关闭） */
+    preferredSkipIntroSec: Int = 0,
+    /** 上次为该影片记住的跳过片尾秒数（0 = 关闭） */
+    preferredSkipOutroSec: Int = 0,
+    /** 跳过片头秒数切换回调（按影片记忆） */
+    onSkipIntroChanged: (Int) -> Unit = {},
+    /** 跳过片尾秒数切换回调（按影片记忆） */
+    onSkipOutroChanged: (Int) -> Unit = {},
+    /** 点播真实观看时长回报：退出播放器时回调一次（毫秒） */
+    onWatchTime: (Long) -> Unit = {},
+    /** 当前播放源下的全部剧集（选集面板与连播用）；空或仅 1 集时隐藏选集入口、连播仅保留循环/播完当前 */
+    episodes: List<Episode> = emptyList(),
+    /** 选集 / 连播切到其它剧集回调：外层同步更新当前剧集与进度 key */
+    onEpisodeChanged: (Episode) -> Unit = {},
+    /** 上次记住的连播模式（next / loop / stop） */
+    preferredPlayMode: String = "next",
+    /** 连播模式切换回调（全局记忆） */
+    onPlayModeChanged: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -191,13 +237,59 @@ fun PlayerScreen(
     val restartRequester = remember { FocusRequester() }
     // 倍速：左右键在小胶囊上循环切换，告诉 PlayerManager 设置到播放器
     val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-    var speedIndex by remember { mutableStateOf(2) }
+    val initialSpeedIndex = remember {
+        preferredSpeed?.let { s -> speeds.indexOfFirst { it == s } }?.takeIf { it >= 0 } ?: 2
+    }
+    var speedIndex by remember { mutableStateOf(initialSpeedIndex) }
 
     fun cycleSpeed(delta: Int) {
         speedIndex = (speedIndex + delta + speeds.size) % speeds.size
-        playerManager.setSpeed(speeds[speedIndex])
+        val speed = speeds[speedIndex]
+        playerManager.setSpeed(speed)
+        onSpeedChanged(speed)
         controlsVisible = true
         interactionTick++
+    }
+
+    // 画面比例：自动 / 4:3 / 16:9 / 铺满；仅点播控制条可切换，选择全局记忆
+    var pictureRatio by remember {
+        mutableStateOf(
+            PictureRatioOptions.firstOrNull { it.first == initialPictureRatio }?.first ?: "fit"
+        )
+    }
+    val ratioButtonRequester = remember { FocusRequester() }
+    val ratioListRequester = remember { FocusRequester() }
+
+    // 跳过片头 / 片尾：按影片记住秒数（0 = 关闭）；片头起播时自动跳过，片尾到点自动结束返回
+    var skipIntroSec by remember(item.id) { mutableIntStateOf(preferredSkipIntroSec) }
+    var skipOutroSec by remember(item.id) { mutableIntStateOf(preferredSkipOutroSec) }
+    var outroSkipped by remember(item.id) { mutableStateOf(false) }
+    val skipButtonRequester = remember { FocusRequester() }
+    val skipIntroRequester = remember { FocusRequester() }
+    val skipOutroRequester = remember { FocusRequester() }
+
+    // 选集 / 连播：剧集列表随详情加载与切集更新，用 State 让一次性注册的播放监听回调总能读到最新值
+    val episodesState = remember { mutableStateOf(episodes) }
+    episodesState.value = episodes
+    val episodeTitleState = remember { mutableStateOf(title) }
+    episodeTitleState.value = title
+    val hasMultiEpisodes = episodes.size > 1
+    var playMode by remember(item.id) { mutableStateOf(PlayerPlayMode.fromId(preferredPlayMode)) }
+    /** 单选集时没有「连播」可选：存的是连播也按「播完当前」处理并展示 */
+    val effectivePlayMode = if (playMode == PlayerPlayMode.Next && !hasMultiEpisodes) PlayerPlayMode.Stop else playMode
+    val episodeButtonRequester = remember { FocusRequester() }
+    val playModeButtonRequester = remember { FocusRequester() }
+    val episodeListRequester = remember { FocusRequester() }
+    val episodePanelListState = rememberLazyListState()
+
+    // 续播提示：只有确实带进度进入时才出现；5 秒后或焦点离开「从头开始」立即销毁
+    var resumeHintVisible by remember { mutableStateOf(startPositionMs > 0L) }
+    var restartHasFocus by remember { mutableStateOf(false) }
+    val skipLabel = when {
+        skipIntroSec == 0 && skipOutroSec == 0 -> "跳过"
+        skipIntroSec > 0 && skipOutroSec > 0 -> "跳${skipIntroSec}/${skipOutroSec}s"
+        skipIntroSec > 0 -> "跳片头${skipIntroSec}s"
+        else -> "跳片尾${skipOutroSec}s"
     }
 
     // ---- 播放中浮层：线路 / 睡眠定时共用同一套打开、返回与焦点归位逻辑 ----
@@ -232,6 +324,8 @@ fun PlayerScreen(
     var sleepMinutes by remember(item.id) { mutableIntStateOf(0) }
     val currentSleepIndex = sleepOptions.indexOf(sleepMinutes).let { if (it >= 0) it else 0 }
     val sleepListRequester = remember { FocusRequester() }
+    val currentRatioIndex = PictureRatioOptions.indexOfFirst { it.first == pictureRatio }
+        .let { if (it >= 0) it else 0 }
 
     fun rememberControlFocus(requester: FocusRequester) {
         if (activePanel == null && !restoringPanelFocus) focusBeforePanel = requester
@@ -248,6 +342,7 @@ fun PlayerScreen(
 
     fun openPanel(panel: PlayerPanel) {
         if (panel == PlayerPanel.Line && switchLines.size <= 1) return
+        if (panel == PlayerPanel.Episodes && episodesState.value.isEmpty()) return
         panelJustClosed = false
         restoringPanelFocus = false
         activePanel = panel
@@ -256,6 +351,12 @@ fun PlayerScreen(
     }
 
     fun applySleepTimer(minutes: Int) {
+        if (minutes == sleepMinutes) {
+            // 已是当前设定：不重复操作，直接关闭弹窗
+            closePanel()
+            interactionTick++
+            return
+        }
         sleepMinutes = minutes
         restoringPanelFocus = true
         closePanel()
@@ -265,8 +366,56 @@ fun PlayerScreen(
         restoringPanelFocus = false
     }
 
+    fun applyPictureRatio(id: String) {
+        if (id == pictureRatio) {
+            // 已是当前比例：不重复操作，直接关闭弹窗
+            closePanel()
+            interactionTick++
+            return
+        }
+        pictureRatio = id
+        onPictureRatioChanged(id)
+        restoringPanelFocus = true
+        closePanel()
+        lineToast = "画面比例：${PictureRatioOptions.firstOrNull { it.first == id }?.second ?: id}"
+        interactionTick++
+        runCatching { (focusBeforePanel ?: ratioButtonRequester).requestFocus() }
+        restoringPanelFocus = false
+    }
+
+    /** 选择跳过片头 / 片尾秒数：选中已是当前值的项直接关弹窗；换新值则保持面板打开便于连续设置 */
+    fun applySkip(intro: Int? = null, outro: Int? = null) {
+        if (intro != null && outro == null && intro == skipIntroSec) {
+            closePanel()
+            interactionTick++
+            return
+        }
+        if (outro != null && intro == null && outro == skipOutroSec) {
+            closePanel()
+            interactionTick++
+            return
+        }
+        if (intro != null) {
+            skipIntroSec = intro
+            onSkipIntroChanged(intro)
+            lineToast = if (intro == 0) "已关闭跳过片头" else "跳过片头：起播跳到 $intro 秒"
+        }
+        if (outro != null) {
+            skipOutroSec = outro
+            onSkipOutroChanged(outro)
+            lineToast = if (outro == 0) "已关闭跳过片尾" else "跳过片尾：剩余 $outro 秒时自动结束"
+        }
+        interactionTick++
+    }
+
     /** 切到指定线路并保留进度；auto=true 用于播放失败自动切源，不抢焦点、不关弹窗 */
     fun applyLine(line: PlayerLine, auto: Boolean = false) {
+        if (!auto && line.episode.url == activeLineUrlState.value) {
+            // 已是当前线路：不重复切换，直接关闭弹窗
+            closePanel()
+            interactionTick++
+            return
+        }
         val pos = playerManager.currentPositionMs
         activeLineUrlState.value = line.episode.url
         error = null
@@ -290,6 +439,99 @@ fun PlayerScreen(
 
     fun selectLine(line: PlayerLine) = applyLine(line, auto = false)
     fun openLinePanel() = openPanel(PlayerPanel.Line)
+
+    /** 有效连播模式（读 State，供一次性注册的播放监听回调使用）：单选集时「连播」按「播完当前」处理 */
+    fun currentPlayMode(): PlayerPlayMode {
+        val mode = playMode
+        return if (mode == PlayerPlayMode.Next && episodesState.value.size <= 1) PlayerPlayMode.Stop else mode
+    }
+
+    /**
+     * 切换到指定剧集：先按规则保存当前集进度，再从 0 起播（有跳过片头则从设定秒数开始），倍速保持不变；
+     * 同时通知外层同步 route（更新当前剧集与进度 key）。
+     */
+    fun switchEpisode(ep: Episode, toast: String?) {
+        val pos = playerManager.currentPositionMs
+        val dur = playerManager.durationMs
+        if (playbackStarted && dur > 0 && pos > 10_000 && pos < dur - 15_000) onSaveProgress(pos, dur)
+        activeLineUrlState.value = ep.url
+        error = null
+        buffering = true
+        playing = true
+        playbackStarted = false
+        outroSkipped = false
+        resumeHintVisible = false
+        controlsVisible = true
+        if (toast != null) lineToast = toast
+        interactionTick++
+        val introSkipMs = if (skipIntroSec > 0) skipIntroSec * 1000L else 0L
+        playerManager.play(ep.url, introSkipMs)
+        onEpisodeChanged(ep)
+    }
+
+    /**
+     * 当前集播完（自然结束或跳过片尾）：连播→自动下一集（已是最后一集则退出）；
+     * 循环→重播当前集；播完当前→退出播放器返回详情。
+     */
+    fun handleEpisodeEnd() {
+        if (liveMode) return
+        when (currentPlayMode()) {
+            PlayerPlayMode.Next -> {
+                val list = episodesState.value
+                val idx = list.indexOfFirst { it.name == episodeTitleState.value }
+                val next = if (idx >= 0) list.getOrNull(idx + 1) else null
+                if (next != null) switchEpisode(next, toast = "自动播放下一集 · ${next.name}")
+                else onBack()
+            }
+            PlayerPlayMode.Loop -> {
+                outroSkipped = false
+                val introSkipMs = if (skipIntroSec > 0) skipIntroSec * 1000L else 0L
+                playerManager.play(activeLineUrlState.value, introSkipMs)
+                controlsVisible = true
+                lineToast = if (introSkipMs > 0) "循环播放 · 已跳过片头 ${skipIntroSec} 秒" else "循环播放当前集"
+                interactionTick++
+            }
+            PlayerPlayMode.Stop -> onBack()
+        }
+    }
+
+    /** 选集面板选中：当前集再选直接关面板；选其它集切入该集并关闭 */
+    fun selectEpisode(ep: Episode) {
+        if (ep.url == activeLineUrlState.value || ep.name == episodeTitleState.value) {
+            closePanel()
+            interactionTick++
+            return
+        }
+        restoringPanelFocus = true
+        closePanel()
+        switchEpisode(ep, toast = "已切换至 ${ep.name}")
+        runCatching { (focusBeforePanel ?: playPauseRequester).requestFocus() }
+        restoringPanelFocus = false
+    }
+
+    /** 连播模式胶囊：连播 → 循环 → 播完当前 循环切换；只有单集时只在 循环 / 播完当前 之间切换 */
+    fun cyclePlayMode() {
+        // 注意：必须在此刻读 State（playMode / episodesState），不要用组合期算好的 effectivePlayMode val——
+        // 触摸点击闭包可能是首次组合捕获的，读捕获 val 会拿到旧值导致切错
+        val multi = episodesState.value.size > 1
+        val cur = if (playMode == PlayerPlayMode.Next && !multi) PlayerPlayMode.Stop else playMode
+        val order = if (multi) {
+            listOf(PlayerPlayMode.Next, PlayerPlayMode.Loop, PlayerPlayMode.Stop)
+        } else {
+            listOf(PlayerPlayMode.Loop, PlayerPlayMode.Stop)
+        }
+        val curIdx = order.indexOf(cur).let { if (it < 0) 0 else it }
+        val next = order[(curIdx + 1) % order.size]
+        playMode = next
+        onPlayModeChanged(next.id)
+        controlsVisible = true
+        lineToast = when (next) {
+            PlayerPlayMode.Next -> "连播：播完自动播放下一集"
+            PlayerPlayMode.Loop -> "循环：播完重新播放当前集"
+            PlayerPlayMode.Stop -> "播完当前：播完即退出播放器"
+        }
+        interactionTick++
+    }
 
     /** 失败自动切源：从当前线路往后找第一条没试过的线路，全部试完返回 null */
     fun nextAutoLine(currentUrl: String): PlayerLine? {
@@ -315,10 +557,32 @@ fun PlayerScreen(
                 delay(80)
                 runCatching { lineListRequester.requestFocus() }
             }
+            PlayerPanel.Episodes -> {
+                val list = episodesState.value
+                val idx = list.indexOfFirst { it.name == episodeTitleState.value }
+                    .let { if (it >= 0) it else 0 }
+                val row = idx / episodePanelColumns
+                withFrameNanos { }
+                if (row > 1) {
+                    runCatching { episodePanelListState.animateScrollToItem(row - 1) }
+                }
+                delay(80)
+                runCatching { episodeListRequester.requestFocus() }
+            }
             PlayerPanel.Sleep -> {
                 withFrameNanos { }
                 delay(80)
                 runCatching { sleepListRequester.requestFocus() }
+            }
+            PlayerPanel.Ratio -> {
+                withFrameNanos { }
+                delay(80)
+                runCatching { ratioListRequester.requestFocus() }
+            }
+            PlayerPanel.Skip -> {
+                withFrameNanos { }
+                delay(80)
+                runCatching { skipIntroRequester.requestFocus() }
             }
             null -> if (panelJustClosed) {
                 panelJustClosed = false
@@ -329,9 +593,6 @@ fun PlayerScreen(
             }
         }
     }
-    // 续播提示：只有确实带进度进入时才出现；5 秒后或焦点离开「从头开始」立即销毁
-    var resumeHintVisible by remember { mutableStateOf(startPositionMs > 0L) }
-    var restartHasFocus by remember { mutableStateOf(false) }
 
     fun poke() {
         controlsVisible = true
@@ -341,6 +602,35 @@ fun PlayerScreen(
     fun seekWithHint(deltaMs: Long) {
         playerManager.seekBy(deltaMs)
         poke()
+    }
+
+    // 跳过片尾：剩余时间进入设定秒数时自动结束播放并返回上一层（只触发一次）
+    LaunchedEffect(item.id, skipOutroSec) {
+        if (liveMode || skipOutroSec <= 0) return@LaunchedEffect
+        val thresholdMs = skipOutroSec * 1000L
+        while (true) {
+            delay(500)
+            if (outroSkipped || !playbackStarted || !playing || buffering || error != null) continue
+            val dur = playerManager.durationMs
+            val pos = playerManager.currentPositionMs
+            if (dur > 0 && pos > 0 && dur - pos in 1..thresholdMs) {
+                outroSkipped = true
+                val exiting = currentPlayMode() == PlayerPlayMode.Stop
+                handleEpisodeEnd()
+                if (exiting) return@LaunchedEffect
+            }
+        }
+    }
+
+    // 观看时长统计：仅点播真实播放时每秒累计 1 秒，退出时统一回报给外层累加
+    val sessionWatchMs = remember(item.id) { longArrayOf(0L) }
+    LaunchedEffect(item.id) {
+        while (true) {
+            delay(1000)
+            if (!liveMode && playbackStarted && playing && !buffering && error == null) {
+                sessionWatchMs[0] += 1000L
+            }
+        }
     }
 
     DisposableEffect(item.id) {
@@ -363,6 +653,11 @@ fun PlayerScreen(
 
             override fun onBufferingChanged(bufferingNow: Boolean) {
                 buffering = bufferingNow
+            }
+
+            override fun onPlaybackEnded() {
+                // 自然播完：与跳过片尾走同一套连播/循环/播完当前逻辑；切集瞬间旧媒体结束事件不再重复触发
+                if (!liveMode && playbackStarted) handleEpisodeEnd()
             }
 
             override fun onError(message: String) {
@@ -395,14 +690,26 @@ fun PlayerScreen(
             val startIndex = liveList.indexOfFirst { it.id == item.id }.let { if (it < 0) 0 else it }
             playLiveChannel(startIndex, showToast = false)
         } else {
-            playerManager.play(item.sourceUrl, startPositionMs)
+            // 应用按影片记住的倍速偏好，保证起播即为上次速度
+            playerManager.setSpeed(speeds[speedIndex])
+            // 跳过片头：起播位置落在片头区间内时直接从设定秒数开始播
+            val introSkipMs = if (skipIntroSec > 0) skipIntroSec * 1000L else 0L
+            val playStartMs = if (introSkipMs > 0 && startPositionMs < introSkipMs) introSkipMs else startPositionMs
+            playerManager.play(item.sourceUrl, playStartMs)
+            if (playStartMs > startPositionMs) {
+                lineToast = "已跳过片头 ${skipIntroSec} 秒"
+                interactionTick++
+            }
         }
         onDispose {
-            // 记观看进度：刚开播(<10s)或已看到结尾(距结束<15s)不记，避免续播卡在片尾；直播不记
+            // 记观看进度：刚开播(<10s)或已看到结尾(距结束<15s)不记，避免续播卡在片尾；直播不记；
+            // 片尾自动跳过退出视为已看完，进度记 0
             if (!liveMode && playbackStarted) {
                 val pos = playerManager.currentPositionMs
                 val dur = playerManager.durationMs
-                onSaveProgress(if (dur > 0 && pos > 10_000 && pos < dur - 15_000) pos else 0L, dur)
+                val saved = if (!outroSkipped && dur > 0 && pos > 10_000 && pos < dur - 15_000) pos else 0L
+                onSaveProgress(saved, dur)
+                if (sessionWatchMs[0] > 0L) onWatchTime(sessionWatchMs[0])
             }
             view.keepScreenOn = false
             FocusBoundaryState.update(left = true, right = true, up = true, down = true)
@@ -539,14 +846,14 @@ fun PlayerScreen(
                 val native = event.nativeKeyEvent
                 if (event.type == KeyEventType.KeyDown) {
                     if (!controlsVisible) {
-                        // 隐藏态：方向/确认直接唤出控制层；左右先执行 10s 快退/快进
+                        // 隐藏态：方向/确认直接唤出控制层；左右只快退/快进 10s，不唤出控制层
                         when (native.keyCode) {
                             android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
-                                seekWithHint(-10_000L)
+                                playerManager.seekBy(-10_000L)
                                 true
                             }
                             android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                                seekWithHint(10_000L)
+                                playerManager.seekBy(10_000L)
                                 true
                             }
                             android.view.KeyEvent.KEYCODE_DPAD_UP,
@@ -567,11 +874,11 @@ fun PlayerScreen(
                                 true
                             }
                             android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                                seekWithHint(-10_000L)
+                                playerManager.seekBy(-10_000L)
                                 true
                             }
                             android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                                seekWithHint(10_000L)
+                                playerManager.seekBy(10_000L)
                                 true
                             }
                             else -> false
@@ -598,17 +905,37 @@ fun PlayerScreen(
                 }
             },
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = playerManager.player
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                }
-            },
-            update = { it.player = playerManager.player },
+        Box(
             modifier = Modifier.fillMaxSize(),
-        )
+            contentAlignment = Alignment.Center,
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = playerManager.player
+                        useController = false
+                        resizeMode = if (pictureRatio == "fill") {
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        } else {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
+                    }
+                },
+                update = { view ->
+                    view.player = playerManager.player
+                    view.resizeMode = if (pictureRatio == "fill") {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                modifier = when (pictureRatio) {
+                    "4:3" -> Modifier.fillMaxHeight().aspectRatio(4f / 3f)
+                    "16:9" -> Modifier.fillMaxHeight().aspectRatio(16f / 9f)
+                    else -> Modifier.fillMaxSize()
+                },
+            )
+        }
 
         if (liveMode) {
             // 直播模式：无进度条 / 倍速 / 续播，常驻顶部频道信息与底部快捷键提示
@@ -855,7 +1182,6 @@ fun PlayerScreen(
                         itemId = item.id,
                         playerManager = playerManager,
                         controlsVisible = controlsVisible,
-                        onSeekBy = { delta -> seekWithHint(delta) },
                         onTogglePlay = { playerManager.togglePlayPause() },
                         onPlaybackProgress = { if (!playbackStarted) playbackStarted = true },
                         progressRequester = progressRequester,
@@ -872,7 +1198,7 @@ fun PlayerScreen(
                             PlayerCircleButton(
                                 onClick = { seekWithHint(-10_000L) },
                                 size = 44.dp,
-                                leftBoundary = true,
+                                leftBoundary = false,
                                 requester = rewindRequester,
                                 onFocused = { rememberControlFocus(rewindRequester) },
                             ) { active ->
@@ -902,6 +1228,83 @@ fun PlayerScreen(
                                 onFocused = { rememberControlFocus(forwardRequester) },
                             ) { active ->
                                 SeekIcon(forward = true, active = active)
+                            }
+                        }
+                        // 选集 + 连播模式胶囊：放在这一行的最左侧，后面的胶囊位置保持不动
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterStart),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (hasMultiEpisodes) {
+                                FocusableItem(
+                                    isFocusTarget = false,
+                                    leftBoundary = true, rightBoundary = false,
+                                    upBoundary = false, downBoundary = true,
+                                    onFocused = { rememberControlFocus(episodeButtonRequester) },
+                                    onClick = { openPanel(PlayerPanel.Episodes) },
+                                    requester = episodeButtonRequester,
+                                    shape = NovaDimens.ShapeControl,
+                                    backgroundColor = Color.White.copy(alpha = 0.15f),
+                                    focusedBackgroundColor = Accent,
+                                    focusColor = Color.White,
+                                    focusBorderEnabled = false,
+                                    focusScale = TvFocus.SCALE_CARD,
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_episodes),
+                                                contentDescription = "选集",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "选集",
+                                                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            FocusableItem(
+                                isFocusTarget = false,
+                                leftBoundary = !hasMultiEpisodes, rightBoundary = false,
+                                upBoundary = false, downBoundary = true,
+                                onFocused = { rememberControlFocus(playModeButtonRequester) },
+                                onClick = { cyclePlayMode() },
+                                requester = playModeButtonRequester,
+                                shape = NovaDimens.ShapeControl,
+                                backgroundColor = Color.White.copy(alpha = 0.15f),
+                                focusedBackgroundColor = Accent,
+                                focusColor = Color.White,
+                                focusBorderEnabled = false,
+                                focusScale = TvFocus.SCALE_CARD,
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Box(
+                                    Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            painter = painterResource(effectivePlayMode.iconRes),
+                                            contentDescription = effectivePlayMode.label,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = effectivePlayMode.label,
+                                            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
                             }
                         }
                         // 线路 + 倍速 + 睡眠定时胶囊放到这一行的最右侧边缘
@@ -959,6 +1362,73 @@ fun PlayerScreen(
                                     Text(
                                         text = "${speeds[speedIndex]}x",
                                         color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            FocusableItem(
+                                isFocusTarget = false,
+                                leftBoundary = false, rightBoundary = false,
+                                upBoundary = false, downBoundary = true,
+                                onFocused = { rememberControlFocus(ratioButtonRequester) },
+                                onClick = { openPanel(PlayerPanel.Ratio) },
+                                requester = ratioButtonRequester,
+                                shape = NovaDimens.ShapeControl,
+                                backgroundColor = Color.White.copy(alpha = 0.15f),
+                                focusedBackgroundColor = Accent,
+                                focusColor = Color.White,
+                                focusBorderEnabled = false,
+                                focusScale = TvFocus.SCALE_CARD,
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Box(
+                                    Modifier.fillMaxHeight().padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_picture_ratio),
+                                            contentDescription = "画面比例",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = PictureRatioOptions.getOrNull(currentRatioIndex)?.second ?: "自动",
+                                            color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                            FocusableItem(
+                                isFocusTarget = false,
+                                leftBoundary = false, rightBoundary = false,
+                                upBoundary = false, downBoundary = true,
+                                onFocused = { rememberControlFocus(skipButtonRequester) },
+                                onClick = { openPanel(PlayerPanel.Skip) },
+                                requester = skipButtonRequester,
+                                shape = NovaDimens.ShapeControl,
+                                backgroundColor = Color.White.copy(alpha = 0.15f),
+                                focusedBackgroundColor = Accent,
+                                focusColor = Color.White,
+                                focusBorderEnabled = false,
+                                focusScale = TvFocus.SCALE_CARD,
+                                modifier = Modifier.height(32.dp),
+                            ) { active ->
+                                // 与睡眠定时同款逻辑：纯图标无文字，仅图标颜色随状态变化——
+                                // 已设置跳过（片头或片尾 >0）着强调色，未设置默认白色；获焦金底白图标
+                                Box(
+                                    Modifier.fillMaxHeight().padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_skip_intro_outro),
+                                        contentDescription = skipLabel,
+                                        tint = when {
+                                            active -> Color.White
+                                            skipIntroSec > 0 || skipOutroSec > 0 -> Accent
+                                            else -> Color.White
+                                        },
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
@@ -1275,6 +1745,135 @@ fun PlayerScreen(
             }
         }
 
+        // 画面比例浮层：与睡眠定时同款透明遮罩 + 两列单行紧凑卡片
+        if (activePanel == PlayerPanel.Ratio) {
+            val ratioColumns = 2
+            val ratioRows = remember(PictureRatioOptions) { PictureRatioOptions.chunked(ratioColumns) }
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.58f))
+                    .pointerInput(Unit) {},
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(modifier = Modifier.width(760.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier.width(4.dp).height(16.dp)
+                                .clip(NovaDimens.ShapeBadge).background(Accent),
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text("画面比例", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "共 ${PictureRatioOptions.size} 项 · 菜单 / 返回关闭",
+                            color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ratioRows.forEachIndexed { rowIdx, row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                row.forEachIndexed { colIdx, option ->
+                                    val index = rowIdx * ratioColumns + colIdx
+                                    val isSelected = index == currentRatioIndex
+                                    FocusableItem(
+                                        isFocusTarget = isSelected,
+                                        leftBoundary = colIdx == 0,
+                                        rightBoundary = colIdx == row.lastIndex,
+                                        upBoundary = rowIdx == 0,
+                                        downBoundary = rowIdx == ratioRows.lastIndex,
+                                        onFocused = {},
+                                        onClick = { applyPictureRatio(option.first) },
+                                        requester = if (isSelected) ratioListRequester else null,
+                                        shape = NovaDimens.ShapeControl,
+                                        backgroundColor = if (isSelected) {
+                                            Accent.copy(alpha = 0.22f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.10f)
+                                        },
+                                        focusedBackgroundColor = Accent,
+                                        focusColor = Color.White,
+                                        focusBorderEnabled = false,
+                                        focusScale = 1f,
+                                        modifier = Modifier.width(375.dp).height(48.dp),
+                                    ) { active ->
+                                        Row(
+                                            Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "%02d".format(index + 1),
+                                                color = if (active) Color.White.copy(alpha = 0.9f)
+                                                else if (isSelected) Accent
+                                                else Color.White.copy(alpha = 0.5f),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = option.second,
+                                                color = if (active) Color.White
+                                                else Color.White.copy(alpha = 0.92f),
+                                                fontSize = 13.5.sp,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (isSelected) {
+                                                Spacer(Modifier.width(6.dp))
+                                                Box(
+                                                    Modifier.clip(NovaDimens.ShapeBadge)
+                                                        .background(
+                                                            if (active) Color.White.copy(alpha = 0.22f)
+                                                            else Accent.copy(alpha = 0.24f),
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                ) {
+                                                    Text(
+                                                        "当前设置",
+                                                        color = if (active) Color.White else Accent,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 跳过片头片尾浮层：两行胶囊（片头 / 片尾），选择后保持打开方便连续设置
+        if (activePanel == PlayerPanel.Skip) {
+            PlayerSkipPanel(
+                introSeconds = skipIntroSec,
+                outroSeconds = skipOutroSec,
+                introRequester = skipIntroRequester,
+                outroRequester = skipOutroRequester,
+                onSelectIntro = { applySkip(intro = it) },
+                onSelectOutro = { applySkip(outro = it) },
+            )
+        }
+
+        // 选集浮层：网格卡片，当前集高亮并默认聚焦，选中其它集直接换集播放
+        if (activePanel == PlayerPanel.Episodes) {
+            PlayerEpisodePanel(
+                episodes = episodesState.value,
+                currentEpisodeName = episodeTitleState.value,
+                onSelect = { selectEpisode(it) },
+                listState = episodePanelListState,
+                currentRequester = episodeListRequester,
+            )
+        }
+
         // 线路切换轻提示
         if (lineToast != null) {
             Box(
@@ -1368,7 +1967,6 @@ private fun PlayerProgressSection(
     itemId: String,
     playerManager: PlayerManager,
     controlsVisible: Boolean,
-    onSeekBy: (Long) -> Unit,
     onTogglePlay: () -> Unit,
     onPlaybackProgress: () -> Unit,
     progressRequester: FocusRequester? = null,
@@ -1395,7 +1993,6 @@ private fun PlayerProgressSection(
     PlayerProgressRow(
         positionMs = positionMs,
         durationMs = durationMs,
-        onSeekBy = onSeekBy,
         onTogglePlay = onTogglePlay,
         requester = progressRequester,
         onFocused = onProgressFocused,
@@ -1407,7 +2004,6 @@ private fun PlayerProgressSection(
 private fun PlayerProgressRow(
     positionMs: Long,
     durationMs: Long,
-    onSeekBy: (Long) -> Unit,
     onTogglePlay: () -> Unit,
     requester: FocusRequester? = null,
     onFocused: (() -> Unit)? = null,
@@ -1450,14 +2046,9 @@ private fun PlayerProgressRow(
                 val native = keyEvent.nativeKeyEvent
                 if (native.action != android.view.KeyEvent.ACTION_DOWN) return@onKeyEvent false
                 when (native.keyCode) {
-                    android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        onSeekBy(-10_000L)
-                        true
-                    }
-                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        onSeekBy(10_000L)
-                        true
-                    }
+                    // 控制层显示态下左右键只做焦点导航，不切进度；切进度仅限隐藏态快捷键与快退/快进按钮
+                    android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                    android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> false
                     android.view.KeyEvent.KEYCODE_DPAD_UP -> true
                     android.view.KeyEvent.KEYCODE_DPAD_CENTER,
                     android.view.KeyEvent.KEYCODE_ENTER,
