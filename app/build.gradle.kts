@@ -27,8 +27,8 @@ android {
         applicationId = "com.neotv.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
 
         // 仅保留 ARM 架构（arm64-v8a / armeabi-v7a），不打 x86 / x86_64
         ndk {
