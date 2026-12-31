@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NeoTV — 极简视界，精彩无限｜Android TV 影视与音乐应用</title>
+  <meta name="description" content="NeoTV 是基于 Kotlin + Jetpack Compose 原生开发的 Android TV 影视与音乐应用：多源影视聚合、电视直播、QQ 音乐、六套主题配色、HLS 广告分片过滤，完整适配电视遥控器。">
+  <meta name="keywords" content="NeoTV,Android TV,电视盒子,影视聚合,电视直播,QQ音乐,Jetpack Compose,开源">
+  <meta name="theme-color" content="#0C0A19">
+  <meta property="og:title" content="NeoTV — 极简视界，精彩无限">
+  <meta property="og:description" content="面向 Android TV / 电视盒子的极简影视与音乐应用：多源聚合、电视直播、QQ 音乐、HLS 去广告。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/splash.png">
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body data-theme="purple">
+
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <!-- 顶部导航 -->
+  <header class="nav" id="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#top" aria-label="NeoTV 首页">
+        <img src="assets/icon.png" alt="NeoTV 图标" width="36" height="36">
+        <span class="brand-name">NeoTV</span>
+      </a>
+      <button class="nav-toggle" id="navToggle" aria-label="打开导航菜单" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span><span></span>
+      </button>
+      <nav class="nav-links" id="navLinks" aria-label="主导航">
+        <a href="#features">功能特性</a>
+        <a href="#adblock">去广告</a>
+        <a href="#themes">主题</a>
+        <a href="#changelog">更新日志</a>
+        <a href="#faq">常见问题</a>
+        <a class="btn btn-primary btn-sm" href="#download">下载</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- Hero -->
+    <section class="hero" id="top">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="hero-grid-bg" aria-hidden="true"></div>
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <span class="badge">
+            <span class="badge-dot"></span>
+            Android TV · 开源免费 · v1.4.0
+          </span>
+          <h1>极简视界<br><span class="text-gradient">精彩无限</span></h1>
+          <p class="hero-lead">
+            为客厅大屏打造的影视与音乐应用。多源影视聚合、电视直播、QQ 音乐、六套主题配色，
+            在播放列表层过滤插播广告 —— 遥控器上的每一次按键都恰到好处。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="https://gitee.com/YUN73R/NeoTV/releases/download/v1.4.0/app-release.apk">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 11l4.5 4.5L16.5 11M4 20h16"/></svg>
+              下载 APK
+            </a>
+            <a class="btn btn-ghost btn-lg" href="https://github.com/YUN73R/NeoTV" target="_blank" rel="noopener">
+              <svg class="icon" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.72.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.7 1.25 3.35.96.1-.75.4-1.25.72-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.18-1.49 3.14-1.18 3.14-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.25 5.67.41.35.78 1.05.78 2.12v3.14c0 .31.2.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+              GitHub
+            </a>
+          </div>
+          <ul class="hero-meta" aria-label="版本信息">
+            <li>v1.4.0</li>
+            <li>Android 7.0+</li>
+            <li>ARM 架构</li>
+            <li>约 12 MB</li>
+            <li>MIT 开源</li>
+          </ul>
+        </div>
+
+        <div class="hero-visual">
+          <div class="tv">
+            <div class="tv-frame">
+              <div class="tv-screen">
+                <img src="assets/splash.png" alt="NeoTV 启动画面：极简视界，精彩无限" width="1080" height="608" fetchpriority="high">
+              </div>
+            </div>
+            <div class="tv-stand" aria-hidden="true"></div>
+            <div class="float-chip chip-a">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.7-7 9.5-4.1-1.8-7-5.2-7-9.5V6z"/><path d="M9 12l2.2 2.2L15 10.4"/></svg>
+              <span><strong>HLS 去广告</strong><small>播放前剔除广告分片</small></span>
+            </div>
+            <div class="float-chip chip-b">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span><strong>v1.4.0</strong><small>正式版已发布</small></span>
+            </div>
+            <div class="float-chip chip-c">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+              <span><strong>QQ 音乐</strong><small>歌词同步 · 队列续播</small></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 数据条 -->
+    <section class="stats-section">
+      <div class="container">
+        <div class="stats reveal">
+          <div class="stat">
+            <div class="stat-num">6<span>套</span></div>
+            <div class="stat-label">主题配色</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">19<span>个</span></div>
+            <div class="stat-label">内置聚合片源</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">2<span>大</span></div>
+            <div class="stat-label">内容模块 · 影视 + 音乐</div>
+          </div>
+          <div class="stat">
+            <div class="stat-num">100<span>%</span></div>
+            <div class="stat-label">遥控器焦点适配</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 功能特性 -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow">功能特性</span>
+          <h2>为客厅大屏而生</h2>
+          <p>从找片、看片到听歌，一套完整的大屏体验。</p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>
+            </div>
+            <h3>影视聚合播放</h3>
+            <p>豆瓣热播与发现推荐，按分类、类型、地区、年代多维筛选；详情页异步聚合源，边查边显示命中线路，自动优先 m3u8。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+            </div>
+            <h3>QQ 音乐</h3>
+            <p>推荐歌单、新歌速递、精选 MV 与排行榜；全屏播放器带旋转唱片、同步歌词、播放队列与多种播放模式，退出保留进度可续播。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><path d="M7.5 7.5a6.4 6.4 0 0 0 0 9M16.5 7.5a6.4 6.4 0 0 1 0 9M4.5 4.5a10.6 10.6 0 0 0 0 15M19.5 4.5a10.6 10.6 0 0 1 0 15"/></svg>
+            </div>
+            <h3>电视直播</h3>
+            <p>频道条获焦即切换、左右边界拦截；支持公开直播源与自定义源管理，兼容 https 到 http 的 302 重定向直播流。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="4"/><circle cx="12" cy="9" r="2.4"/><path d="M9 15.5h6M10.5 18.5h3"/></svg>
+            </div>
+            <h3>遥控器全焦点适配</h3>
+            <p>方向键、确认键、返回键层级完整设计：跨行循环、焦点记忆、页面滚动回顶，选集采用 5 列网格，当前集高亮并默认聚焦。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l6 3.5-6 3.5z"/></svg>
+            </div>
+            <h3>播放器增强</h3>
+            <p>选集弹窗、连播 / 循环 / 播完当前、跳过片头片尾、画面比例、倍速与线路记忆、睡眠定时、断点续播提示，一应俱全。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.7-7 9.5-4.1-1.8-7-5.2-7-9.5V6z"/><path d="M9 12l2.2 2.2L15 10.4"/></svg>
+            </div>
+            <h3>HLS 广告分片过滤</h3>
+            <p>在数据源层拦截点播 m3u8 播放列表并重写，播放前即剔除插播广告分片，前后正片无缝衔接、拖动进度不增加额外请求。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.3 0 2-.8 2-1.8 0-.9-.6-1.4-.6-2.2 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.6-4-8.5-9-8.5z"/><circle cx="7.8" cy="11.5" r="1"/><circle cx="10.5" cy="7.8" r="1"/><circle cx="15" cy="8.2" r="1"/></svg>
+            </div>
+            <h3>六套主题配色</h3>
+            <p>霓虹玫红、星云紫、极光橙、翡翠绿、黑金、深海蓝，主色、副色与背景统一由主题系统管理，切换立即生效并本地保存。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12a1 1 0 0 1 1 1V21l-7-4.2L5 21V4.5a1 1 0 0 1 1-1z"/></svg>
+            </div>
+            <h3>收藏 · 历史 · 观看统计</h3>
+            <p>历史记录保存进度、选集与播放线路；顶部统计条展示本月已看、最常看类型与累计观看时长，支持三天内悬浮续播。</p>
+          </article>
+
+          <article class="card feature reveal">
+            <div class="feature-icon">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
+            </div>
+            <h3>设置与扩展</h3>
+            <p>手机扫码添加自定义播放源与直播源、App 内检查更新并下载安装、网络诊断与本机 IP、一键清理图片缓存。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 去广告亮点 -->
+    <section class="section section-tight" id="adblock">
+      <div class="container">
+        <div class="highlight reveal">
+          <div class="highlight-copy">
+            <span class="eyebrow">亮点</span>
+            <h2>播放列表级去广告<br>正片无缝衔接</h2>
+            <p>
+              部分聚合源会在点播 HLS 播放列表里插入独立的广告分片。NeoTV 在播放器数据源层直接重写播放列表文本，
+              <strong>播放前就把广告剔除</strong>，用户无感知，也不需要额外的起播等待。
+            </p>
+            <ul class="rule-list">
+              <li>
+                <span class="rule-num">01</span>
+                <span>分片地址含 <code>/adjump/</code> 的广告分片，直接剔除。</span>
+              </li>
+              <li>
+                <span class="rule-num">02</span>
+                <span>被 <code>EXT-X-DISCONTINUITY</code> 包裹、目录与前后正片不同的短分片组（≤ 20 片且 ≤ 90 秒），整组剔除。</span>
+              </li>
+            </ul>
+            <p class="rule-note">
+              规则刻意保守：宁可漏删也不误删正片；仅处理含 <code>EXT-X-ENDLIST</code> 的点播列表，直播与 master 列表原样透传。
+            </p>
+          </div>
+
+          <div class="highlight-visual" aria-hidden="true">
+            <div class="code-card">
+              <div class="code-head">
+                <span class="dots"><i></i><i></i><i></i></span>
+                <span class="code-file">playlist.m3u8</span>
+                <span class="code-tag">已重写</span>
+              </div>
+              <div class="seg-row">
+                <span class="seg seg-main" style="--w:10"></span>
+                <span class="seg seg-main" style="--w:12"></span>
+                <span class="seg seg-main" style="--w:8"></span>
+                <span class="seg seg-main" style="--w:11"></span>
+                <span class="seg seg-main" style="--w:9"></span>
+                <span class="seg seg-ad" style="--w:16">广告 ×3</span>
+                <span class="seg seg-main" style="--w:7"></span>
+                <span class="seg seg-main" style="--w:12"></span>
+                <span class="seg seg-main" style="--w:9"></span>
+              </div>
+              <div class="seg-legend">
+                <span><i class="lg lg-main"></i>正片分片</span>
+                <span><i class="lg lg-ad"></i>广告分片（已剔除）</span>
+              </div>
+              <div class="code-flow">
+                <div class="flow-row">
+                  <span class="flow-label">原始时长</span>
+                  <span class="flow-val strike">2:10:04</span>
+                </div>
+                <div class="flow-row">
+                  <span class="flow-label">剔除三处插播广告</span>
+                  <span class="flow-val accent">2:08:47</span>
+                </div>
+                <div class="flow-bar"><span></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 主题 -->
+    <section class="section" id="themes">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow">主题配色</span>
+          <h2>六套主题，随心而变</h2>
+          <p>与 App 内主题一一对应。点击任意色板，当前网页会实时换肤。</p>
+        </div>
+
+        <div class="theme-picker reveal" role="group" aria-label="切换主题配色">
+          <button class="theme-swatch" data-theme="rose" aria-pressed="false">
+            <span class="swatch-dot" style="--c1:#FF3D7F;--c2:#FFB86B"></span>
+            <span class="swatch-name">霓虹玫红</span>
+          </button>
+          <button class="theme-swatch is-active" data-theme="purple" aria-pressed="true">
+            <span class="swatch-dot" style="--c1:#8B5CF6;--c2:#F6C453"></span>
+            <span class="swatch-name">星云紫</span>
+          </button>
+          <button class="theme-swatch" data-theme="orange" aria-pressed="false">
+            <span class="swatch-dot" style="--c1:#FF6B1A;--c2:#FFC24B"></span>
+            <span class="swatch-name">极光橙</span>
+          </button>
+          <button class="theme-swatch" data-theme="emerald" aria-pressed="false">
+            <span class="swatch-dot" style="--c1:#12C98E;--c2:#FFC857"></span>
+            <span class="swatch-name">翡翠绿</span>
+          </button>
+          <button class="theme-swatch" data-theme="gold" aria-pressed="false">
+            <span class="swatch-dot" style="--c1:#E8B348;--c2:#FF7A45"></span>
+            <span class="swatch-name">黑金</span>
+          </button>
+          <button class="theme-swatch" data-theme="blue" aria-pressed="false">
+            <span class="swatch-dot" style="--c1:#2F7BFF;--c2:#5CE1E6"></span>
+            <span class="swatch-name">深海蓝</span>
+          </button>
+        </div>
+
+        <div class="theme-preview reveal">
+          <div class="preview-card">
+            <div class="preview-poster" aria-hidden="true">
+              <span class="poster-glow"></span>
+            </div>
+            <div class="preview-body">
+              <span class="preview-tag">推荐影片</span>
+              <h3 class="preview-title">星海拾光</h3>
+              <p class="preview-sub">2026 · 科幻 / 冒险 · 128 分钟</p>
+              <div class="preview-bar"><span></span></div>
+              <div class="preview-foot">
+                <span class="preview-score">★ 8.9</span>
+                <span class="preview-btn">立即播放</span>
+              </div>
+            </div>
+          </div>
+          <p class="preview-caption">主色、辅助色、背景与卡片色随主题联动，App 与网页保持一致。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 更新日志 -->
+    <section class="section" id="changelog">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow">更新日志</span>
+          <h2>持续打磨，每次更新都看得见</h2>
+          <p>从 v1.0 到 v1.4，功能逐步完备。</p>
+        </div>
+
+        <div class="timeline">
+          <article class="tl-item reveal">
+            <div class="tl-marker"><span class="tl-dot"></span></div>
+            <div class="card tl-card">
+              <div class="tl-head">
+                <h3>v1.4.0</h3>
+                <span class="tl-badge">最新</span>
+                <span class="tl-date">2026-12-31</span>
+              </div>
+              <ul>
+                <li><strong>播放列表去广告</strong>：数据源层拦截点播 HLS 播放列表并剔除插播广告分片，前后正片无缝衔接。</li>
+                <li>新增<strong>选集弹窗</strong>与<strong>连播 / 循环 / 播完当前</strong>模式（全局记忆），单集影片自动隐藏选集。</li>
+                <li>新增<strong>跳过片头片尾</strong>、<strong>画面比例</strong>切换与<strong>倍速记忆</strong>；弹窗重复选择当前项直接关闭。</li>
+                <li>控制条隐藏时左右键快进 / 快退不再唤出控制条；新增观看统计、网络诊断与片库「试试手气」。</li>
+                <li>移除测试流兜底，无源 / 无集时显示明确提示；清理未使用代码与资源。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="tl-item reveal">
+            <div class="tl-marker"><span class="tl-dot"></span></div>
+            <div class="card tl-card">
+              <div class="tl-head">
+                <h3>v1.3.0</h3>
+                <span class="tl-date">2026-12-30</span>
+              </div>
+              <ul>
+                <li>冷启动一次性悬浮续播卡；播放器睡眠定时（15 / 30 / 45 / 60 / 90 分钟）。</li>
+                <li>播放线路写入观看历史，点播失败按顺序自动切换线路。</li>
+                <li>详情页锁定海报与信息区，消除接口返回时的闪烁与下挤。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="tl-item reveal">
+            <div class="tl-marker"><span class="tl-dot"></span></div>
+            <div class="card tl-card">
+              <div class="tl-head">
+                <h3>v1.2.0</h3>
+                <span class="tl-date">2026-12-29</span>
+              </div>
+              <ul>
+                <li>影视首页滚动、播放器切换性能优化；音乐切歌背景交叉淡入淡出。</li>
+                <li>手机扫码填写自定义直播源 / 播放源；Release APK 仅打包 ARM 架构。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="tl-item reveal">
+            <div class="tl-marker"><span class="tl-dot"></span></div>
+            <div class="card tl-card">
+              <div class="tl-head">
+                <h3>v1.1.0</h3>
+                <span class="tl-date">2026-12-25</span>
+              </div>
+              <ul>
+                <li><strong>音乐模块上线</strong>：推荐歌单、新歌速递、精选 MV、排行榜，全屏播放器带歌词与播放队列。</li>
+                <li>播放器矢量图标重绘，按钮布局更紧凑。</li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="tl-item reveal">
+            <div class="tl-marker"><span class="tl-dot"></span></div>
+            <div class="card tl-card">
+              <div class="tl-head">
+                <h3>v1.0.0</h3>
+                <span class="tl-date">初始版本</span>
+              </div>
+              <ul>
+                <li>影视聚合（首页推荐、发现、搜索、详情与多源播放）、电视直播、收藏与历史、设置与主题、App 内检查更新。</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+
+        <div class="section-more reveal">
+          <a class="text-link" href="https://github.com/YUN73R/NeoTV/blob/main/CHANGELOG.md" target="_blank" rel="noopener">
+            查看完整更新日志
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 下载 -->
+    <section class="section" id="download">
+      <div class="container">
+        <div class="download-card reveal">
+          <div class="download-glow" aria-hidden="true"></div>
+          <span class="eyebrow">立即开始</span>
+          <h2>下载 NeoTV</h2>
+          <p class="download-desc">免费、开源、无会员。下载 APK 安装到你的 Android TV 或电视盒子即可使用。</p>
+          <div class="download-actions">
+            <a class="btn btn-primary btn-lg" href="https://gitee.com/YUN73R/NeoTV/releases/download/v1.4.0/app-release.apk">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7.5 11l4.5 4.5L16.5 11M4 20h16"/></svg>
+              下载 APK · v1.4.0
+            </a>
+            <a class="btn btn-ghost btn-lg" href="https://github.com/YUN73R/NeoTV/releases/latest" target="_blank" rel="noopener">
+              备用下载 · GitHub Releases
+            </a>
+          </div>
+          <ul class="hero-meta download-meta">
+            <li>版本 1.4.0</li>
+            <li>Android 7.0 及以上</li>
+            <li>arm64-v8a / armeabi-v7a</li>
+            <li>约 12 MB</li>
+            <li>Gitee 直链 · 国内加速</li>
+          </ul>
+        </div>
+
+        <div class="steps">
+          <div class="card step reveal">
+            <span class="step-num">01</span>
+            <h3>下载 APK</h3>
+            <p>点击上方按钮下载安装包，可通过 U 盘或局域网传到电视。</p>
+          </div>
+          <div class="card step reveal">
+            <span class="step-num">02</span>
+            <h3>允许安装</h3>
+            <p>电视提示「未知来源应用」时，在设置中允许当前文件管理器安装应用。</p>
+          </div>
+          <div class="card step reveal">
+            <span class="step-num">03</span>
+            <h3>安装并打开</h3>
+            <p>按遥控器确认键完成安装，首次打开即可开始使用；后续可在 App 内检查更新。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 常见问题 -->
+    <section class="section section-tight" id="faq">
+      <div class="container">
+        <div class="section-head reveal">
+          <span class="eyebrow">常见问题</span>
+          <h2>你可能想知道的</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item reveal">
+            <summary>NeoTV 收费吗？有广告或会员吗？</summary>
+            <p>NeoTV 永久免费并开源（MIT 协议），没有会员、登录或应用内广告。影视与音乐内容来自公开网络接口，应用本身不存储、不上传、不分发任何视频文件。</p>
+          </details>
+          <details class="faq-item reveal">
+            <summary>支持哪些设备？</summary>
+            <p>任何运行 Android 7.0 及以上、具备 ARM 处理器（arm64-v8a / armeabi-v7a）的 Android TV、电视盒子或智能电视。界面与交互针对遥控器方向键设计，不提供触屏版布局；不包含 x86 架构库。</p>
+          </details>
+          <details class="faq-item reveal">
+            <summary>搜索不到影片或没有播放源怎么办？</summary>
+            <p>NeoTV 不内置任何测试流。全部聚合源都未匹配到时，详情页会明确提示「未匹配到可用片源」。你可以在「设置 → 播放源管理」里添加自定义 CMS 播放源，支持手机扫码填写长地址。</p>
+          </details>
+          <details class="faq-item reveal">
+            <summary>去广告功能是怎么实现的？会影响播放吗？</summary>
+            <p>播放器在数据源层读取点播 HLS 播放列表（m3u8）文本，按两条保守规则剔除插播的独立广告分片后再交给播放器。起播与拖动不会增加额外请求；仅处理含 <code>EXT-X-ENDLIST</code> 的点播列表，直播与 master 列表不受影响。极少数旧历史进度可能因广告被剔除而偏移最多几十秒。</p>
+          </details>
+          <details class="faq-item reveal">
+            <summary>如何更新到新版本？</summary>
+            <p>在 App 内进入「设置 → 检查更新」即可下载并安装新版本（全程不打开浏览器）；也可以在本页下载最新 APK 覆盖安装，数据不会丢失。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 页脚 -->
+  <footer class="footer">
+    <div class="container">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <a class="brand" href="#top">
+            <img src="assets/icon.png" alt="NeoTV 图标" width="36" height="36">
+            <span class="brand-name">NeoTV</span>
+          </a>
+          <p>极简视界，精彩无限。<br>面向 Android TV 的影视与音乐应用。</p>
+        </div>
+        <div class="footer-col">
+          <h4>项目</h4>
+          <a href="https://github.com/YUN73R/NeoTV" target="_blank" rel="noopener">GitHub 仓库</a>
+          <a href="https://gitee.com/YUN73R/NeoTV" target="_blank" rel="noopener">Gitee 仓库</a>
+          <a href="https://github.com/YUN73R/NeoTV/releases" target="_blank" rel="noopener">发布版本</a>
+        </div>
+        <div class="footer-col">
+          <h4>资源</h4>
+          <a href="#features">功能特性</a>
+          <a href="#changelog">更新日志</a>
+          <a href="https://github.com/YUN73R/NeoTV/blob/main/README.md" target="_blank" rel="noopener">使用文档</a>
+        </div>
+        <div class="footer-col">
+          <h4>页面</h4>
+          <a href="#download">下载</a>
+          <a href="#faq">常见问题</a>
+          <a href="https://github.com/YUN73R/NeoTV/blob/main/LICENSE" target="_blank" rel="noopener">MIT 协议</a>
+        </div>
+      </div>
+      <div class="footer-disclaimer">
+        <p><strong>免责声明：</strong>本项目内容均来自网络公开接口，不存储、不上传、不分发任何视频与音频文件，仅用于学习与技术研究。所有影视、音乐版权归原权利人所有，请在能力范围内支持正版内容。</p>
+      </div>
+      <div class="footer-bottom">
+        <span>© <span id="year">2026</span> NeoTV · Released under the MIT License</span>
+        <span>Kotlin · Jetpack Compose · Media3 ExoPlayer</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
