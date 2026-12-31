@@ -1718,8 +1718,20 @@ code {
 .tech {
   display: grid;
   grid-template-columns: .94fr 1.06fr;
-  align-items: center;
-  gap: 40px;
+  grid-template-rows: auto auto;
+  align-items: start;
+  column-gap: 40px;
+  row-gap: 26px;
+}
+
+.tech-copy {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.tech-list {
+  grid-column: 1;
+  grid-row: 2;
 }
 
 .tech-copy h2 {
@@ -1732,7 +1744,7 @@ code {
 
 .tech-copy > p {
   max-width: 460px;
-  margin: 0 0 28px;
+  margin: 0;
   color: var(--muted);
   font-size: .98rem;
   line-height: 1.85;
@@ -1820,15 +1832,23 @@ code {
   line-height: 1.65;
 }
 
-/* 右侧 3D 堆栈场景 */
+/* 右侧 3D 堆栈场景：高度不参与网格，视觉中心对齐左侧技术列表 */
 .tech-visual {
+  grid-column: 2;
+  grid-row: 2;
   position: relative;
+  align-self: center;
   min-width: 0;
+  height: 0;
 }
 
 .stack-scene {
-  position: relative;
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
   height: 580px;
+  transform: translateY(-50%);
   perspective: 1300px;
   perspective-origin: 50% 44%;
   --s: .9;
@@ -2352,12 +2372,22 @@ code {
 @media (max-width: 1024px) {
   .tech {
     grid-template-columns: 1fr;
+    grid-template-rows: auto auto auto;
     gap: 12px;
   }
 
   .tech-copy {
+    grid-row: 1;
+    width: 100%;
     max-width: 680px;
     margin: 0 auto;
+  }
+
+  .tech-list {
+    grid-row: 2;
+    width: 100%;
+    max-width: 680px;
+    margin: 10px auto 0;
   }
 
   .tech-copy > p {
@@ -2365,9 +2395,22 @@ code {
   }
 
   .tech-visual {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: start;
     width: 100%;
     max-width: 680px;
+    height: auto;
     margin: 0 auto;
+  }
+
+  .stack-scene {
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    height: 580px;
+    transform: none;
   }
 }
 
