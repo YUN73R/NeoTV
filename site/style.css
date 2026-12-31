@@ -3,6 +3,12 @@
    配色与 App 内六套主题一一对应，默认：星云紫（nebula_purple）
    ========================================================================== */
 
+@property --angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
 *,
 *::before,
 *::after {
@@ -207,9 +213,29 @@ code {
 }
 
 .btn-primary {
+  position: relative;
+  overflow: hidden;
   color: #fff;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   box-shadow: 0 10px 30px -8px rgba(var(--accent-rgb), .65);
+}
+
+/* 悬停时扫过一道高光 */
+.btn-primary::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .38), transparent);
+  transform: translateX(-160%) skewX(-20deg);
+  transition: transform .8s ease;
+}
+
+.btn-primary:hover::after {
+  transform: translateX(330%) skewX(-20deg);
 }
 
 .btn-primary:hover {
@@ -273,6 +299,33 @@ code {
   height: 36px;
   border-radius: 10px;
   box-shadow: 0 6px 18px rgba(var(--accent-rgb), .4);
+}
+
+/* 标志中的 TV 跟随主题色，与 App 品牌字一致 */
+.brand-tv {
+  color: var(--accent);
+  text-shadow: 0 0 18px rgba(var(--accent-rgb), .5);
+  transition: color .3s ease, text-shadow .3s ease;
+}
+
+.brand:hover .brand-tv {
+  text-shadow: 0 0 26px rgba(var(--accent-rgb), .9);
+}
+
+/* 页面顶部滚动进度条 */
+.scroll-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 150;
+  width: 100%;
+  height: 3px;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--accent), var(--gold));
+  box-shadow: 0 0 14px rgba(var(--accent-rgb), .8);
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  will-change: transform;
 }
 
 .nav-links {
@@ -360,8 +413,67 @@ code {
   inset: 0;
   pointer-events: none;
   background:
+    radial-gradient(640px circle at var(--gx, 76%) var(--gy, 18%), rgba(var(--accent-rgb), .2), transparent 65%),
     radial-gradient(58% 58% at 76% 18%, rgba(var(--accent-rgb), .34), transparent 70%),
     radial-gradient(46% 46% at 8% 6%, rgba(var(--accent-rgb), .16), transparent 70%);
+}
+
+/* 极光光斑：缓慢漂移的背景层 */
+.hero-aurora {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.blob {
+  position: absolute;
+  border-radius: 50%;
+  opacity: .55;
+  mix-blend-mode: screen;
+  will-change: transform;
+}
+
+.blob-1 {
+  top: -22%;
+  left: -12%;
+  width: 560px;
+  height: 560px;
+  background: radial-gradient(circle, rgba(var(--accent-rgb), .55) 0%, rgba(var(--accent-rgb), .16) 38%, transparent 68%);
+  animation: drift-a 20s ease-in-out infinite alternate;
+}
+
+.blob-2 {
+  top: -8%;
+  right: -10%;
+  width: 520px;
+  height: 520px;
+  background: radial-gradient(circle, rgba(var(--accent-rgb), .38) 0%, rgba(var(--accent-rgb), .1) 40%, transparent 68%);
+  animation: drift-b 24s ease-in-out infinite alternate;
+}
+
+.blob-3 {
+  top: 34%;
+  left: 40%;
+  width: 440px;
+  height: 440px;
+  background: radial-gradient(circle, rgba(255, 255, 255, .14) 0%, rgba(var(--accent-rgb), .12) 35%, transparent 68%);
+  animation: drift-c 26s ease-in-out infinite alternate;
+}
+
+@keyframes drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(90px, 46px, 0) scale(1.12); }
+}
+
+@keyframes drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1.05); }
+  to { transform: translate3d(-70px, 60px, 0) scale(.94); }
+}
+
+@keyframes drift-c {
+  from { transform: translate3d(-40px, 20px, 0) scale(.95); }
+  to { transform: translate3d(50px, -40px, 0) scale(1.1); }
 }
 
 .hero-grid-bg {
@@ -418,8 +530,37 @@ code {
 .text-gradient {
   color: transparent;
   background: linear-gradient(110deg, var(--accent) 8%, var(--accent-2) 52%, var(--gold) 110%);
+  background-size: 200% auto;
   -webkit-background-clip: text;
   background-clip: text;
+  animation: gradient-flow 8s ease-in-out infinite;
+}
+
+@keyframes gradient-flow {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+/* 首屏元素依次入场 */
+.js .hero-copy > * {
+  opacity: 0;
+  animation: hero-in .85s cubic-bezier(.22, 1, .36, 1) forwards;
+}
+
+.js .hero-copy > *:nth-child(1) { animation-delay: .05s; }
+.js .hero-copy > *:nth-child(2) { animation-delay: .13s; }
+.js .hero-copy > *:nth-child(3) { animation-delay: .22s; }
+.js .hero-copy > *:nth-child(4) { animation-delay: .3s; }
+.js .hero-copy > *:nth-child(5) { animation-delay: .38s; }
+
+.js .hero-visual {
+  opacity: 0;
+  animation: hero-in 1s cubic-bezier(.22, 1, .36, 1) .28s forwards;
+}
+
+@keyframes hero-in {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .hero-lead {
@@ -428,6 +569,10 @@ code {
   color: var(--muted);
   font-size: 1.08rem;
   line-height: 1.85;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .hero-actions {
@@ -472,9 +617,13 @@ code {
     0 50px 120px -30px rgba(var(--accent-rgb), .55),
     0 20px 60px -20px rgba(0, 0, 0, .8),
     inset 0 1px 0 rgba(255, 255, 255, .25);
+  transform: perspective(1400px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform .25s ease-out, box-shadow .3s ease;
+  will-change: transform;
 }
 
 .tv-screen {
+  position: relative;
   overflow: hidden;
   aspect-ratio: 16 / 9;
   border-radius: 18px;
@@ -486,6 +635,22 @@ code {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* 屏幕玻璃扫光 */
+.tv-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 32%, rgba(255, 255, 255, .2) 48%, transparent 62%);
+  transform: translateX(-130%);
+  animation: screen-sheen 9s ease-in-out infinite;
+}
+
+@keyframes screen-sheen {
+  0%, 70% { transform: translateX(-130%); }
+  86%, 100% { transform: translateX(130%); }
 }
 
 .tv-stand {
@@ -604,8 +769,10 @@ code {
 .stat-num {
   color: transparent;
   background: linear-gradient(120deg, var(--text), var(--accent));
+  background-size: 200% auto;
   -webkit-background-clip: text;
   background-clip: text;
+  animation: gradient-flow 8s ease-in-out infinite;
   font-size: clamp(1.7rem, 3vw, 2.2rem);
   font-weight: 800;
   letter-spacing: -.02em;
@@ -673,10 +840,35 @@ code {
 }
 
 .card {
+  position: relative;
+  overflow: hidden;
+  --mx: 50%;
+  --my: 50%;
   border: 1px solid var(--line);
   border-radius: 22px;
   background: linear-gradient(180deg, rgba(255, 255, 255, .055), rgba(255, 255, 255, .02));
   transition: transform .3s ease, border-color .3s ease, box-shadow .3s ease, background .3s ease;
+}
+
+/* 鼠标跟随高光 */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(340px circle at var(--mx) var(--my), rgba(var(--accent-rgb), .17), transparent 62%);
+  transition: opacity .35s ease;
+}
+
+.card:hover::before {
+  opacity: 1;
+}
+
+.card > * {
+  position: relative;
+  z-index: 1;
 }
 
 .card:hover {
@@ -707,6 +899,14 @@ code {
   border-radius: 14px;
   background: rgba(var(--accent-rgb), .13);
   color: var(--accent);
+  transition: transform .35s cubic-bezier(.22, 1, .36, 1), background .3s ease, border-color .3s ease, box-shadow .3s ease;
+}
+
+.feature:hover .feature-icon {
+  transform: scale(1.08) rotate(-4deg);
+  background: rgba(var(--accent-rgb), .22);
+  border-color: rgba(var(--accent-rgb), .45);
+  box-shadow: 0 10px 24px -10px rgba(var(--accent-rgb), .7);
 }
 
 .feature-icon .icon {
@@ -1285,6 +1485,27 @@ code {
   text-align: center;
 }
 
+/* 绕边框流动的光线 */
+.download-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 2;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: conic-gradient(from var(--angle), transparent 0 62%, rgba(var(--accent-rgb), .95) 78%, var(--gold) 88%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  animation: border-spin 7s linear infinite;
+}
+
+@keyframes border-spin {
+  to { --angle: 360deg; }
+}
+
 .download-glow {
   position: absolute;
   top: -320px;
@@ -1785,6 +2006,7 @@ code {
   *::before,
   *::after {
     animation-duration: .001ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: .001ms !important;
   }

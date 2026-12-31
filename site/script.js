@@ -42,15 +42,21 @@
     });
   });
 
-  /* ---------- 顶部导航滚动态 ---------- */
+  /* ---------- 顶部导航滚动态 + 滚动进度条 ---------- */
   var nav = doc.getElementById('nav');
+  var progressBar = doc.getElementById('scrollProgress');
 
   function onScroll() {
-    if (!nav) return;
-    nav.classList.toggle('scrolled', window.scrollY > 8);
+    if (nav) nav.classList.toggle('scrolled', window.scrollY > 8);
+    if (progressBar) {
+      var max = root.scrollHeight - window.innerHeight;
+      var p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      progressBar.style.transform = 'scaleX(' + p.toFixed(4) + ')';
+    }
   }
 
   window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll);
   onScroll();
 
   /* ---------- 移动端菜单 ---------- */
@@ -86,26 +92,115 @@
     });
   }
 
-  /* ---------- 滚动出现动画 ---------- */
-  var reveals = Array.prototype.slice.call(doc.querySelectorAll('.reveal'));
+  /* ---------- 滚动出现动画 + 数字滚动 ---------- */
+  var revealEls = Array.prototype.slice.call(doc.querySelectorAll('.reveal'));
+  var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  function animateCount(el) {
+    if (el.dataset.counted) return;
+    el.dataset.counted = '1';
+    var target = parseInt(el.getAttribute('data-count'), 10);
+    if (isNaN(target)) return;
+    var textNode = el.firstChild;
+    if (!textNode || textNode.nodeType !== 3) return;
+    if (reduceMotion) {
+      textNode.nodeValue = String(target);
+      return;
+    }
+    var duration = 1100;
+    var start = null;
+    var done = false;
+
+    function finish() {
+      if (done) return;
+      done = true;
+      textNode.nodeValue = String(target);
+    }
+
+    function tick(ts) {
+      if (done) return;
+      if (start === null) start = ts;
+      var p = Math.min(1, (ts - start) / duration);
+      var eased = 1 - Math.pow(1 - p, 3);
+      textNode.nodeValue = String(Math.round(target * eased));
+      if (p < 1) {
+        requestAnimationFrame(tick);
+      } else {
+        finish();
+      }
+    }
+
+    requestAnimationFrame(tick);
+    /* 兜底：即使 rAF 被节流或暂停，也在动画时长后落到最终数值 */
+    setTimeout(finish, duration + 150);
+  }
+
+  function startCounters(scope) {
+    var nums = scope.querySelectorAll ? scope.querySelectorAll('[data-count]') : [];
+    Array.prototype.forEach.call(nums, animateCount);
+  }
 
   if ('IntersectionObserver' in window) {
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (entry.isIntersecting) {
           entry.target.classList.add('is-visible');
+          startCounters(entry.target);
           io.unobserve(entry.target);
         }
       });
     }, { threshold: 0.12, rootMargin: '0px 0px -6% 0px' });
 
-    reveals.forEach(function (el) {
+    revealEls.forEach(function (el) {
       io.observe(el);
     });
   } else {
-    reveals.forEach(function (el) {
+    revealEls.forEach(function (el) {
       el.classList.add('is-visible');
     });
+    startCounters(doc);
+  }
+
+  /* ---------- 鼠标交互特效（仅精确指针设备，且未开启减少动效） ---------- */
+  var finePointer = !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+
+  if (finePointer && !reduceMotion) {
+    /* 卡片跟随高光 */
+    Array.prototype.forEach.call(doc.querySelectorAll('.card'), function (card) {
+      card.addEventListener('pointermove', function (e) {
+        var rect = card.getBoundingClientRect();
+        card.style.setProperty('--mx', (e.clientX - rect.left).toFixed(1) + 'px');
+        card.style.setProperty('--my', (e.clientY - rect.top).toFixed(1) + 'px');
+      });
+    });
+
+    /* 首屏：光晕跟随光标 + 电视 3D 微倾 */
+    var hero = doc.querySelector('.hero');
+    var tvFrame = doc.querySelector('.tv-frame');
+
+    if (hero && tvFrame) {
+      var heroRaf = null;
+      hero.addEventListener('pointermove', function (e) {
+        if (heroRaf) return;
+        heroRaf = requestAnimationFrame(function () {
+          heroRaf = null;
+          var rect = hero.getBoundingClientRect();
+          var nx = (e.clientX - rect.left) / rect.width - 0.5;
+          var ny = (e.clientY - rect.top) / rect.height - 0.5;
+          hero.style.setProperty('--gx', ((nx + 0.5) * 100).toFixed(1) + '%');
+          hero.style.setProperty('--gy', ((ny + 0.5) * 100).toFixed(1) + '%');
+          tvFrame.style.setProperty('--ry', (nx * 7).toFixed(2) + 'deg');
+          tvFrame.style.setProperty('--rx', (-ny * 5).toFixed(2) + 'deg');
+        });
+      });
+
+      hero.addEventListener('pointerleave', function () {
+        tvFrame.style.setProperty('--ry', '0deg');
+        tvFrame.style.setProperty('--rx', '0deg');
+        hero.style.setProperty('--gx', '76%');
+        hero.style.setProperty('--gy', '18%');
+      });
+    }
   }
 
   /* ---------- 年份 ---------- */

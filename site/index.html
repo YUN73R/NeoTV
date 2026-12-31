@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>NeoTV — 极简视界，精彩无限｜Android TV 影视与音乐应用</title>
-  <meta name="description" content="NeoTV 是基于 Kotlin + Jetpack Compose 原生开发的 Android TV 影视与音乐应用：多源影视聚合、电视直播、QQ 音乐、六套主题配色、HLS 广告分片过滤，完整适配电视遥控器。">
-  <meta name="keywords" content="NeoTV,Android TV,电视盒子,影视聚合,电视直播,QQ音乐,Jetpack Compose,开源">
+  <meta name="description" content="NeoTV 是基于 Kotlin + Jetpack Compose 原生开发的 Android TV 影视与音乐应用：多源影视聚合、电视直播、音乐、六套主题配色、HLS 广告分片过滤，完整适配电视遥控器。">
+  <meta name="keywords" content="NeoTV,Android TV,电视盒子,影视聚合,电视直播,音乐,Jetpack Compose,开源">
   <meta name="theme-color" content="#0C0A19">
   <meta property="og:title" content="NeoTV — 极简视界，精彩无限">
-  <meta property="og:description" content="面向 Android TV / 电视盒子的极简影视与音乐应用：多源聚合、电视直播、QQ 音乐、HLS 去广告。">
+  <meta property="og:description" content="面向 Android TV / 电视盒子的极简影视与音乐应用：多源聚合、电视直播、音乐、HLS 去广告。">
   <meta property="og:type" content="website">
   <meta property="og:image" content="assets/splash.png">
   <link rel="icon" type="image/png" href="assets/icon.png">
@@ -19,13 +19,14 @@
 <body data-theme="purple">
 
   <a class="skip-link" href="#main">跳到主要内容</a>
+  <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
 
   <!-- 顶部导航 -->
   <header class="nav" id="nav">
     <div class="container nav-inner">
       <a class="brand" href="#top" aria-label="NeoTV 首页">
         <img src="assets/icon.png" alt="NeoTV 图标" width="36" height="36">
-        <span class="brand-name">NeoTV</span>
+        <span class="brand-name">Neo<span class="brand-tv">TV</span></span>
       </a>
       <button class="nav-toggle" id="navToggle" aria-label="打开导航菜单" aria-expanded="false" aria-controls="navLinks">
         <span></span><span></span><span></span>
@@ -46,6 +47,11 @@
     <!-- Hero -->
     <section class="hero" id="top">
       <div class="hero-glow" aria-hidden="true"></div>
+      <div class="hero-aurora" aria-hidden="true">
+        <span class="blob blob-1"></span>
+        <span class="blob blob-2"></span>
+        <span class="blob blob-3"></span>
+      </div>
       <div class="hero-grid-bg" aria-hidden="true"></div>
       <div class="container hero-inner">
         <div class="hero-copy">
@@ -55,7 +61,7 @@
           </span>
           <h1>极简视界<br><span class="text-gradient">精彩无限</span></h1>
           <p class="hero-lead">
-            为客厅大屏打造的影视与音乐应用。多源影视聚合、电视直播、QQ 音乐、六套主题配色，
+            为客厅大屏打造的影视与音乐应用。多源影视聚合、电视直播、<span class="nowrap">音乐</span>、六套主题配色，
             在播放列表层过滤插播广告 —— 遥控器上的每一次按键都恰到好处。
           </p>
           <div class="hero-actions">
@@ -95,7 +101,7 @@
             </div>
             <div class="float-chip chip-c">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
-              <span><strong>QQ 音乐</strong><small>歌词同步 · 队列续播</small></span>
+              <span><strong>音乐</strong><small>歌词同步 · 队列续播</small></span>
             </div>
           </div>
         </div>
@@ -107,19 +113,19 @@
       <div class="container">
         <div class="stats reveal">
           <div class="stat">
-            <div class="stat-num">6<span>套</span></div>
+            <div class="stat-num" data-count="6">6<span>套</span></div>
             <div class="stat-label">主题配色</div>
           </div>
           <div class="stat">
-            <div class="stat-num">19<span>个</span></div>
+            <div class="stat-num" data-count="19">19<span>个</span></div>
             <div class="stat-label">内置聚合片源</div>
           </div>
           <div class="stat">
-            <div class="stat-num">2<span>大</span></div>
+            <div class="stat-num" data-count="2">2<span>大</span></div>
             <div class="stat-label">内容模块 · 影视 + 音乐</div>
           </div>
           <div class="stat">
-            <div class="stat-num">100<span>%</span></div>
+            <div class="stat-num" data-count="100">100<span>%</span></div>
             <div class="stat-label">遥控器焦点适配</div>
           </div>
         </div>
@@ -148,7 +154,7 @@
             <div class="feature-icon">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
             </div>
-            <h3>QQ 音乐</h3>
+            <h3>音乐</h3>
             <p>推荐歌单、新歌速递、精选 MV 与排行榜；全屏播放器带旋转唱片、同步歌词、播放队列与多种播放模式，退出保留进度可续播。</p>
           </article>
 
@@ -514,7 +520,7 @@
         <div class="footer-brand">
           <a class="brand" href="#top">
             <img src="assets/icon.png" alt="NeoTV 图标" width="36" height="36">
-            <span class="brand-name">NeoTV</span>
+            <span class="brand-name">Neo<span class="brand-tv">TV</span></span>
           </a>
           <p>极简视界，精彩无限。<br>面向 Android TV 的影视与音乐应用。</p>
         </div>
