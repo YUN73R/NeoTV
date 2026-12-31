@@ -413,9 +413,12 @@ code {
   inset: 0;
   pointer-events: none;
   background:
-    radial-gradient(640px circle at var(--gx, 76%) var(--gy, 18%), rgba(var(--accent-rgb), .2), transparent 65%),
+    radial-gradient(760px circle at var(--gx, 76%) var(--gy, 18%), rgba(var(--accent-rgb), .18), transparent 70%),
     radial-gradient(58% 58% at 76% 18%, rgba(var(--accent-rgb), .34), transparent 70%),
     radial-gradient(46% 46% at 8% 6%, rgba(var(--accent-rgb), .16), transparent 70%);
+  /* 底部羽化，避免光晕在 hero 边缘被硬切出一条横线 */
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 48%, transparent 96%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 48%, transparent 96%);
 }
 
 /* 极光光斑：缓慢漂移的背景层 */
@@ -424,6 +427,8 @@ code {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 50%, transparent 98%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 50%, transparent 98%);
 }
 
 .blob {
@@ -1716,28 +1721,38 @@ code {
 
 /* ---------- 滚动出现动画 ---------- */
 
+/* 用动画而不是 transition 做入场，避免覆盖卡片自身的 transform / 边框 / 阴影过渡 */
 .js .reveal {
   opacity: 0;
-  translate: 0 22px;
-  transition: opacity .7s ease, translate .7s cubic-bezier(.22, 1, .36, 1);
 }
 
 .js .reveal.is-visible {
   opacity: 1;
-  translate: 0 0;
+  animation: reveal-in .7s cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@keyframes reveal-in {
+  from {
+    opacity: 0;
+    translate: 0 22px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
 }
 
 /* 同一组卡片依次出现 */
 .feature-grid .reveal:nth-child(2),
-.steps .reveal:nth-child(2) { transition-delay: .08s; }
+.steps .reveal:nth-child(2) { animation-delay: .08s; }
 .feature-grid .reveal:nth-child(3),
-.steps .reveal:nth-child(3) { transition-delay: .16s; }
-.feature-grid .reveal:nth-child(4) { transition-delay: .06s; }
-.feature-grid .reveal:nth-child(5) { transition-delay: .14s; }
-.feature-grid .reveal:nth-child(6) { transition-delay: .22s; }
-.feature-grid .reveal:nth-child(7) { transition-delay: .08s; }
-.feature-grid .reveal:nth-child(8) { transition-delay: .16s; }
-.feature-grid .reveal:nth-child(9) { transition-delay: .24s; }
+.steps .reveal:nth-child(3) { animation-delay: .16s; }
+.feature-grid .reveal:nth-child(4) { animation-delay: .06s; }
+.feature-grid .reveal:nth-child(5) { animation-delay: .14s; }
+.feature-grid .reveal:nth-child(6) { animation-delay: .22s; }
+.feature-grid .reveal:nth-child(7) { animation-delay: .08s; }
+.feature-grid .reveal:nth-child(8) { animation-delay: .16s; }
+.feature-grid .reveal:nth-child(9) { animation-delay: .24s; }
 
 /* ---------- 响应式 ---------- */
 

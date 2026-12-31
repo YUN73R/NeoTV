@@ -179,26 +179,53 @@
     var tvFrame = doc.querySelector('.tv-frame');
 
     if (hero && tvFrame) {
+      /* 光晕平滑追向光标，避免生硬瞬移 */
+      var heroTarget = { x: 76, y: 18 };
+      var heroCur = { x: 76, y: 18 };
       var heroRaf = null;
-      hero.addEventListener('pointermove', function (e) {
-        if (heroRaf) return;
-        heroRaf = requestAnimationFrame(function () {
+
+      function applyHeroGlow() {
+        hero.style.setProperty('--gx', heroCur.x.toFixed(2) + '%');
+        hero.style.setProperty('--gy', heroCur.y.toFixed(2) + '%');
+      }
+
+      function stepHeroGlow() {
+        var dx = heroTarget.x - heroCur.x;
+        var dy = heroTarget.y - heroCur.y;
+        if (Math.abs(dx) < 0.04 && Math.abs(dy) < 0.04) {
+          heroCur.x = heroTarget.x;
+          heroCur.y = heroTarget.y;
+          applyHeroGlow();
           heroRaf = null;
-          var rect = hero.getBoundingClientRect();
-          var nx = (e.clientX - rect.left) / rect.width - 0.5;
-          var ny = (e.clientY - rect.top) / rect.height - 0.5;
-          hero.style.setProperty('--gx', ((nx + 0.5) * 100).toFixed(1) + '%');
-          hero.style.setProperty('--gy', ((ny + 0.5) * 100).toFixed(1) + '%');
-          tvFrame.style.setProperty('--ry', (nx * 7).toFixed(2) + 'deg');
-          tvFrame.style.setProperty('--rx', (-ny * 5).toFixed(2) + 'deg');
-        });
+          return;
+        }
+        heroCur.x += dx * 0.12;
+        heroCur.y += dy * 0.12;
+        applyHeroGlow();
+        heroRaf = requestAnimationFrame(stepHeroGlow);
+      }
+
+      function kickHeroGlow() {
+        if (!heroRaf) heroRaf = requestAnimationFrame(stepHeroGlow);
+      }
+
+      hero.addEventListener('pointermove', function (e) {
+        var rect = hero.getBoundingClientRect();
+        var nx = (e.clientX - rect.left) / rect.width - 0.5;
+        var ny = (e.clientY - rect.top) / rect.height - 0.5;
+        heroTarget.x = (nx + 0.5) * 100;
+        heroTarget.y = (ny + 0.5) * 100;
+        kickHeroGlow();
+        tvFrame.style.setProperty('--ry', (nx * 7).toFixed(2) + 'deg');
+        tvFrame.style.setProperty('--rx', (-ny * 5).toFixed(2) + 'deg');
       });
 
       hero.addEventListener('pointerleave', function () {
         tvFrame.style.setProperty('--ry', '0deg');
         tvFrame.style.setProperty('--rx', '0deg');
-        hero.style.setProperty('--gx', '76%');
-        hero.style.setProperty('--gy', '18%');
+        heroTarget.x = 76;
+        heroTarget.y = 18;
+        kickHeroGlow();
       });
     }
   }
