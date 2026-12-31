@@ -33,9 +33,6 @@ object NovaDimens {
     val ScrollTopSafe = 12.dp
     val ScrollBottomSafe = 24.dp
 
-    /** 首页纵向安全上边距：给行标题（标题 + 间距 + 卡片上留白）留出空间 */
-    val HomeScrollTopSafe = 40.dp
-
     /** 控件高度档位 */
     val HeaderControlHeight = 32.dp
     val TabHeight = 38.dp

@@ -26,7 +26,6 @@ class AppStore(context: Context) {
     private var favoritesCache: List<MediaItem>? = null
     private var historyCache: List<WatchRecord>? = null
     private var searchHistoryCache: List<String>? = null
-    private var musicFavoritesCache: List<MusicTrack>? = null
 
     // ---- 播放源配置 ----
     var sources: List<SourceSite>
@@ -48,11 +47,6 @@ class AppStore(context: Context) {
             liveSourcesCache = value
             putJson(KEY_LIVE_SOURCES, value)
         }
-
-    /** App 内自更新：用户填写的版本清单地址（Gitee version.json 直链） */
-    var updateUrl: String
-        get() = sp.getString(KEY_UPDATE_URL, "").orEmpty()
-        set(value) = sp.edit().putString(KEY_UPDATE_URL, value).apply()
 
     // ---- 直播频道缓存：公开列表与自定义列表分别缓存，附带更新时间 ----
     /** 公开列表缓存对应的地址：默认源地址换了以后旧缓存自动失效 */
@@ -285,25 +279,6 @@ class AppStore(context: Context) {
     private fun currentMonthKey(): String =
         java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(java.util.Date())
 
-    // ---- 音乐收藏 ----
-    var musicFavorites: List<MusicTrack>
-        get() = musicFavoritesCache
-            ?: (getJson(KEY_MUSIC_FAVORITES, object : TypeToken<List<MusicTrack>>() {}.type)
-                ?: emptyList<MusicTrack>()).sanitizeTracks().also { musicFavoritesCache = it }
-        set(value) {
-            musicFavoritesCache = value
-            putJson(KEY_MUSIC_FAVORITES, value)
-        }
-
-    fun toggleMusicFavorite(track: MusicTrack) {
-        val list = musicFavorites.toMutableList()
-        if (list.any { it.id == track.id }) list.removeAll { it.id == track.id }
-        else list.add(0, track)
-        musicFavorites = list
-    }
-
-    fun isMusicFavorite(id: String): Boolean = musicFavorites.any { it.id == id }
-
     // ---- 播放进度（key = 影片 id + 集名）----
     fun getProgress(key: String): Long = sp.getLong("${KEY_PROGRESS}_$key", 0L)
     fun saveProgress(key: String, positionMs: Long) {
@@ -403,7 +378,6 @@ class AppStore(context: Context) {
         private const val KEY_SOURCES = "sources"
         private const val KEY_M3U = "m3u_url"
         private const val KEY_LIVE_SOURCES = "live_sources"
-        private const val KEY_UPDATE_URL = "update_url"
         private const val KEY_LIVE_PUBLIC_URL = "live_public_url"
         private const val KEY_LIVE_PUBLIC_M3U = "live_public_m3u"
         private const val KEY_LIVE_PUBLIC_AT = "live_public_updated_at"
@@ -417,7 +391,6 @@ class AppStore(context: Context) {
         private const val KEY_PROGRESS = "progress_"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_THEME = "theme_id"
-        private const val KEY_MUSIC_FAVORITES = "music_favorites"
         private const val KEY_MUSIC_PLAYLIST = "music_playlist"
         private const val KEY_MUSIC_INDEX = "music_index"
         private const val KEY_MUSIC_POSITION = "music_position"

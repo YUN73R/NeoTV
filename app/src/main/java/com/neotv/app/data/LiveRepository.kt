@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-/** 直播频道来源：公开列表 / 自定义 m3u / 内置测试流 */
+/** 直播频道来源：公开列表 / 自定义 m3u / 内置兜底（空列表） */
 enum class LiveSource { PUBLIC, CUSTOM, BUILTIN }
 
 /** 一次频道加载结果：频道 + 来源 + 更新时间（0 表示内置兜底） */
@@ -23,7 +23,7 @@ data class LiveChannels(
  * 直播频道源：
  * - 默认使用公开频道列表（live.zbds.top 的 iptv4 m3u，国内可播频道较多），首次加载成功后缓存到本地；
  * - 用户在设置页填写自定义 m3u 地址后优先使用自定义源，同样会缓存；
- * - 全部失败时回退到内置公开测试流，保证直播页始终有内容可验证。
+ * - 全部失败时返回空频道列表，由直播页显示「暂无直播频道」提示，不再回退测试流。
  */
 class LiveRepository(
     private val store: AppStore,
@@ -46,7 +46,7 @@ class LiveRepository(
                 store.liveCustomUpdatedAt = now
                 return@withContext LiveChannels(remote.channels, LiveSource.CUSTOM, now)
             }
-            // 自定义地址加载失败：继续尝试公开缓存 / 公开源 / 内置测试流
+            // 自定义地址加载失败：继续尝试公开缓存 / 公开源
         }
         // 公开缓存只在对应默认源地址一致时可用，避免换源后仍展示旧缓存
         if (store.livePublicUrl == AppConfig.LIVE_PUBLIC_M3U) {
@@ -63,7 +63,7 @@ class LiveRepository(
             store.livePublicUpdatedAt = now
             return@withContext LiveChannels(remote.channels, LiveSource.PUBLIC, now)
         }
-        LiveChannels(DEFAULT_CHANNELS, LiveSource.BUILTIN, 0L)
+        LiveChannels(emptyList(), LiveSource.BUILTIN, 0L)
     }
 
     /** 强制刷新频道列表（设置页刷新按钮 / 公开缓存过期时后台调用）；失败返回 null 且保留原缓存 */
@@ -330,23 +330,5 @@ class LiveRepository(
             "宗教", "购物", "其他",
         )
 
-        /** 内置兜底公开测试流：公开源不可用时的保底频道（仅用于验证直播播放链路） */
-        val DEFAULT_CHANNELS = listOf(
-            MediaItem(
-                id = "live_test_1", title = "HLS 演示台", subtitle = "公开测试流 · 国内 CDN",
-                kind = MediaKind.LIVE, sourceUrl = AppConfig.DEMO_HLS, category = "直播",
-                group = "测试频道", channelNo = 1,
-            ),
-            MediaItem(
-                id = "live_test_2", title = "HLS 备用台", subtitle = "公开测试流 · 多码率",
-                kind = MediaKind.LIVE, sourceUrl = AppConfig.DEMO_HLS_2, category = "直播",
-                group = "测试频道", channelNo = 2,
-            ),
-            MediaItem(
-                id = "live_test_3", title = "MP4 点播台", subtitle = "公开测试流 · MP4",
-                kind = MediaKind.LIVE, sourceUrl = AppConfig.DEMO_MP4, category = "直播",
-                group = "测试频道", channelNo = 3,
-            ),
-        )
     }
 }

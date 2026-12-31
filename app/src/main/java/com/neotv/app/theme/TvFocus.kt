@@ -39,24 +39,11 @@ object TvFocus {
     const val SCALE_BANNER = 1.07f
     const val SCALE_ICON = 1.10f
 
-    /**
-     * 聚焦光晕：只保留主题色环境光（四边均匀），去掉黑色投影避免发暗。
-     * ambientColor 做均匀发光，spotColor 透明以免出现方向性明暗。
-     */
-    val GLOW_ELEVATION_FOCUSED = 14.dp
-    const val GLOW_ALPHA_FOCUSED = 0.8f
-
     /** 统一渐变焦点边框：白 → 主题色 → 白 */
     val BORDER_FOCUSED = 2.5.dp
     /** 未聚焦时的常驻淡边框（频道 tab 条） */
     val BORDER_IDLE = 1.dp
-    val BORDER_NORMAL = 0.dp
 
-    /** 聚焦时主色叠加透明度 */
-    const val OVERLAY_ALPHA_FOCUSED = 0.12f
-
-    /** 动画时长（毫秒）：比原来略长，配合贝塞尔曲线更顺滑 */
-    const val ANIM_DURATION_MS = 220
     /** 焦点缩放/边框动画：Material 强调减速曲线，起手快、收尾稳 */
     val FOCUS_EASING = CubicBezierEasing(0.2f, 0f, 0f, 1f)
     /** 列表/页面滚动动画曲线 */

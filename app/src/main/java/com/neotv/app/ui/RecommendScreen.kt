@@ -77,8 +77,6 @@ import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.AccentEnd
 import com.neotv.app.theme.Gold
-import com.neotv.app.theme.Background
-import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.OnSurface
 import com.neotv.app.theme.Surface
@@ -602,15 +600,8 @@ private fun RecommendFilterPanel(
                 }
                 Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.weight(1f))
-            Text(
-                text = "返回键回到顶部",
-                color = TextSecondary.copy(alpha = 0.65f), fontSize = 10.5.sp,
-                maxLines = 1, softWrap = false,
-            )
-            // 片库盲盒入口：随机开一部；末位分类右移进入，左/下键回到当前分类
+            // 片库盲盒入口：紧跟在一级分类后面；随机开一部，末位分类右移进入，左/下键回到当前分类
             if (onLuckyClick != null) {
-                Spacer(Modifier.width(12.dp))
                 FocusableItem(
                     isFocusTarget = initialFocusArmed && initialTarget == "rec_lucky",
                     leftBoundary = false,
@@ -627,26 +618,33 @@ private fun RecommendFilterPanel(
                     onClick = onLuckyClick,
                     requester = luckyRequester,
                     shape = NovaDimens.ShapeControl,
-                    backgroundColor = Accent.copy(alpha = 0.16f),
+                    backgroundColor = Accent.copy(alpha = 0.20f),
                     focusedBackgroundColor = Accent,
                     focusColor = Color.White,
                     restingBorder = remember {
                         Brush.linearGradient(
                             listOf(
-                                Accent.copy(alpha = 0.72f),
-                                Color.White.copy(alpha = 0.28f),
-                                Accent.copy(alpha = 0.52f),
+                                Accent.copy(alpha = 0.78f),
+                                Color.White.copy(alpha = 0.30f),
+                                Accent.copy(alpha = 0.56f),
                             )
                         )
                     },
                     modifier = Modifier.height(32.dp),
                 ) { active ->
-                    Box(
-                        Modifier.fillMaxHeight().padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        Modifier.fillMaxHeight().padding(horizontal = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_dice),
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
                         Text(
-                            text = "手气不错",
+                            text = "试试手气",
                             color = Color.White,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -654,6 +652,12 @@ private fun RecommendFilterPanel(
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "返回键回到顶部",
+                color = TextSecondary.copy(alpha = 0.65f), fontSize = 10.5.sp,
+                maxLines = 1, softWrap = false,
+            )
         }
 
         RecommendFilterRow(

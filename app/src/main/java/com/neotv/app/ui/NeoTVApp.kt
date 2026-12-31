@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -246,9 +245,10 @@ fun NeoTVApp(
                 trimmed.isNotBlank() && res.source == LiveSource.CUSTOM ->
                     "已切换直播源 · 共 ${res.channels.size} 个频道"
                 trimmed.isNotBlank() ->
-                    "直播源加载失败，已回退到${if (res.source == LiveSource.PUBLIC) "公开频道" else "内置测试频道"}"
+                    if (res.source == LiveSource.PUBLIC) "直播源加载失败，已回退到内置公开源"
+                    else "直播源加载失败，暂无可用频道"
                 res.source == LiveSource.PUBLIC -> "已切换内置公开源 · 共 ${res.channels.size} 个频道"
-                else -> "内置源加载失败 · 共 ${res.channels.size} 个测试频道"
+                else -> "内置源加载失败，暂无可用频道"
             }
             liveMessage = successMessage ?: fallback
         }
@@ -267,7 +267,7 @@ fun NeoTVApp(
         }
         // 旧版本把默认源地址存进了 m3uUrl，归一成空地址，避免被识别成「自定义源」
         if (store.m3uUrl == AppConfig.LIVE_PUBLIC_M3U) store.m3uUrl = ""
-        // 进应用就先把频道列表准备好：优先本地缓存，没有缓存才拉取公开列表，失败回退内置测试流
+        // 进应用就先把频道列表准备好：优先本地缓存，没有缓存才拉取公开列表，失败返回空列表
         val first = repository.getChannels(store.m3uUrl)
         applyLive(first)
         liveLoading = false

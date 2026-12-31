@@ -49,17 +49,9 @@ object AppConfig {
     const val PROXY_BASE = "https://videores.netlify.app/proxy/"
 
     /**
-     * 公开测试流：当某个影片没匹配到可用播放源时兜底，
-     * 也用于直播页默认频道。全部选用国内网络可直连的地址。
-     */
-    const val DEMO_HLS = "https://sf1-cdn-tos.huoshanstatic.com/obj/media-fe/xgplayer_doc_video/hls/xgplayer-demo.m3u8"
-    const val DEMO_HLS_2 = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
-    const val DEMO_MP4 = "https://media.w3.org/2010/05/sintel/trailer.mp4"
-
-    /**
      * 公开直播频道列表（默认直播源，标准 m3u 格式：央视频道 / 卫视频道 / 地方频道 / 电影频道等）：
      * 首次加载成功后写入本地缓存，之后优先用缓存并支持手动/过期刷新；
-     * 拉取失败时依次回退到缓存、内置公开测试流。
+     * 拉取失败时依次回退到缓存，全部不可用时显示空态提示。
      */
     const val LIVE_PUBLIC_M3U = "https://live.zbds.top/tv/iptv4.m3u"
 

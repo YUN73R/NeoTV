@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -63,8 +62,6 @@ import com.neotv.app.player.PlayerManager
 import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.Gold
-import com.neotv.app.theme.Background
-import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.OnSurface
 import com.neotv.app.theme.TextSecondary

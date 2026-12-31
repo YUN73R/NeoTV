@@ -37,10 +37,6 @@ data class MediaItem(
     /** 评分是否可用（未上映 / 评价人数不足时豆瓣返回 0） */
     val hasRating: Boolean
         get() = rating.isNotBlank() && (rating.toFloatOrNull() ?: 0f) > 0f
-    /** 卡片上展示的第二行：优先年份/类型，退回到 subtitle */
-    val displaySubtitle: String
-        get() = listOf(year, genres).filter { it.isNotBlank() }.joinToString(" · ")
-            .ifBlank { subtitle }
 }
 
 enum class MediaKind {
@@ -68,7 +64,7 @@ data class MediaDetail(
     val queriedSources: Int = 0,
     /** 参与查询的源总数 */
     val totalSources: Int = 0,
-    /** false 表示全部源都没匹配到，sources 是兜底测试流 */
+    /** false 表示全部源都没匹配到，sources 为空 */
     val sourcesMatched: Boolean = true,
 )
 

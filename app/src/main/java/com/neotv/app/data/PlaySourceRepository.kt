@@ -44,7 +44,7 @@ sealed interface SourceResolveState {
         override val sources: List<PlaySource>,
         override val done: Int,
         override val total: Int,
-        /** false 表示全部源都没匹配到，sources 是兜底的公开测试流 */
+        /** false 表示全部源都没匹配到，sources 为空 */
         val matched: Boolean,
     ) : SourceResolveState
 }
@@ -71,7 +71,7 @@ class PlaySourceRepository(
             .distinctBy { it.api.trimEnd('/').lowercase() }
         val total = sites.size
         if (total == 0) {
-            send(SourceResolveState.Finished(listOf(demoSource()), 0, 0, matched = false))
+            send(SourceResolveState.Finished(emptyList(), 0, 0, matched = false))
             return@channelFlow
         }
 
@@ -90,12 +90,7 @@ class PlaySourceRepository(
                     if (available.isNotEmpty()) {
                         send(SourceResolveState.Finished(available, total, total, matched = true))
                     } else {
-                        send(
-                            SourceResolveState.Finished(
-                                listOf(demoSource("全部 $total 个源均未匹配到《${item.title}》，已切换公开测试片")),
-                                total, total, matched = false,
-                            )
-                        )
+                        send(SourceResolveState.Finished(emptyList(), total, total, matched = false))
                     }
                 } else {
                     send(SourceResolveState.Progress(ordered.filter { it.available }, done, total))
@@ -207,16 +202,4 @@ class PlaySourceRepository(
     /** encodeURIComponent 等价实现：空格编码成 %20 而不是 + */
     private fun encodeForProxy(raw: String): String =
         URLEncoder.encode(raw, "UTF-8").replace("+", "%20")
-
-    /** 全部源都没匹配到时的公开测试流，保证「详情 → 播放」永远有内容可播 */
-    private fun demoSource(reason: String = ""): PlaySource = PlaySource(
-        key = "demo",
-        name = "公开测试流",
-        episodes = listOf(
-            Episode("HLS 测试片", AppConfig.DEMO_HLS),
-            Episode("HLS 备用", AppConfig.DEMO_HLS_2),
-            Episode("MP4 测试片", AppConfig.DEMO_MP4),
-        ),
-        errorMessage = reason,
-    )
 }

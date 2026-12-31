@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,9 +25,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -317,7 +314,7 @@ fun DetailScreen(
                     val hint = when {
                         detail.loadingSources ->
                             "正在搜索片源 ${detail.queriedSources}/${detail.totalSources}"
-                        !detail.sourcesMatched -> "未匹配到可用片源，已切换公开测试流"
+                        !detail.sourcesMatched -> "未匹配到可用片源"
                         else -> "已查询 ${detail.totalSources} 个源 · 命中 ${sources.size} 个"
                     }
                     SectionTitle("播放源", hint,
@@ -383,6 +380,13 @@ fun DetailScreen(
                                 )
                             }
                         }
+                    } else {
+                        Text(
+                            text = if (detail.totalSources > 0)
+                                "已查询 ${detail.totalSources} 个源，暂未找到《${item.title}》的可用播放源"
+                            else "暂无可用的播放源",
+                            color = TextSecondary, fontSize = 13.sp,
+                        )
                     }
                 }
             }
@@ -447,6 +451,7 @@ fun DetailScreen(
                         Text(
                             text = when {
                                 detail.loadingSources -> "接着把剩余片源查完，命中的直播地址会自动出现在这里"
+                                sources.isEmpty() -> "暂无可选剧集，未匹配到可用播放源"
                                 else -> "当前片源暂无可播剧集，换一个播放源试试"
                             },
                             color = TextSecondary, fontSize = 13.sp,

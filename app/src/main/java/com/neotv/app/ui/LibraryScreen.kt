@@ -48,8 +48,6 @@ import com.neotv.app.model.WatchRecord
 import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.AccentEnd
-import com.neotv.app.theme.Background
-import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.OnSurface
 import com.neotv.app.theme.Surface

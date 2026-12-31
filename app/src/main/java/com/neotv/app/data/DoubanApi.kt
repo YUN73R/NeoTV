@@ -31,7 +31,6 @@ private data class DoubanSubject(
     val intro: String?,
     val year: String?,
     val genres: List<String>?,
-    val durations: List<String>?,
     val directors: List<DoubanPerson>?,
     val actors: List<DoubanPerson>?,
     val countries: List<String>?,

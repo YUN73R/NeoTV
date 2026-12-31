@@ -56,8 +56,6 @@ import androidx.compose.ui.unit.sp
 import com.neotv.app.model.MediaItem
 import com.neotv.app.theme.Accent
 import com.neotv.app.theme.Gold
-import com.neotv.app.theme.Background
-import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.OnSurface
 import com.neotv.app.theme.Surface

@@ -1,7 +1,5 @@
 package com.neotv.app.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -69,8 +67,6 @@ import com.neotv.app.lan.LanInputServer
 import com.neotv.app.lan.QrCode
 import com.neotv.app.theme.TvFocus
 import com.neotv.app.theme.Accent
-import com.neotv.app.theme.Background
-import com.neotv.app.theme.BackgroundTop
 import com.neotv.app.theme.Gold
 import com.neotv.app.theme.NovaDimens
 import com.neotv.app.theme.NovaTheme
@@ -193,14 +189,6 @@ fun SettingsScreen(
         }
     }
 
-    fun openUrl(url: String) {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        }.onFailure { notice = "没有可打开链接的应用" }
-    }
-
     val updateManager = remember { UpdateManager(context) }
 
     fun checkForUpdates() {
@@ -238,19 +226,6 @@ fun SettingsScreen(
             if (!ok) {
                 downloadProgress = -1
                 notice = "下载失败，请检查网络或 APK 地址"
-            }
-        }
-    }
-
-    // 输入框按返回键退出输入态时回到这里，而不是直接退出设置页。
-    val returnToAnchor: () -> Unit = {
-        val ok = runCatching { anchorRequester.requestFocus() }.isSuccess
-        if (!ok) {
-            // 锚点被 LazyColumn 滚出组合时，先滚回顶部再请求
-            scope.launch {
-                listState.scrollToItem(0)
-                delay(150)
-                runCatching { anchorRequester.requestFocus() }
             }
         }
     }
@@ -499,7 +474,7 @@ fun SettingsScreen(
                     }
                     m3uUrl.isNotBlank() -> "自定义地址未加载 · 已回退"
                     liveSource == LiveSource.PUBLIC -> "IPTV"
-                    else -> "内置公开测试频道"
+                    else -> "IPTV（未加载）"
                 }
                 Column {
                     Spacer(Modifier.height(6.dp))

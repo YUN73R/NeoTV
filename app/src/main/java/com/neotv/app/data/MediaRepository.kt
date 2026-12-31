@@ -42,7 +42,7 @@ class MediaRepository(
     suspend fun search(keyword: String): List<MediaItem> =
         runCatching { douban.search(keyword) }.getOrDefault(emptyList())
 
-    /** 加载直播频道（缓存优先，失败回退内置测试流） */
+    /** 加载直播频道（缓存优先，失败返回空列表） */
     suspend fun getChannels(customM3uUrl: String = store.m3uUrl): LiveChannels =
         live.loadChannels(customM3uUrl)
 
