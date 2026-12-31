@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ 系统启动页图标：自适应图标（与启动页同色紫底），前景复用应用内品牌白色 TV. 标志 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/splash_bg" />
+    <foreground android:drawable="@drawable/ic_splash_brand_fg" />
+</adaptive-icon>

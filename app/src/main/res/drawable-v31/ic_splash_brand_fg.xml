@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：直接引用播放器同款品牌图 player_brand，四周留白使字形完整落在圆形遮罩安全区内 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/player_brand"
+    android:inset="22%" />
